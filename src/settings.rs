@@ -26,8 +26,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            endpoint: "http://localhost:11434/v1".into(),
-            model: "llama3.2".into(),
+            endpoint: "http://127.0.0.1:8080/v1".into(),
+            model: "swift-qwen4-35b-a3b-nvfp4".into(),
             api_key: String::new(),
             temperature: 0.7,
             system_prompt: SYSTEM_PROMPT.into(),
