@@ -223,6 +223,7 @@ pub struct ModelViewer {
     last_error: Option<ModelError>,
     fixed_size: Option<egui::Vec2>,
     last_mvp: Option<Mat4>,
+    show_grid: bool,
     dirty: bool,
 }
 
@@ -287,6 +288,7 @@ impl ModelViewer {
             last_error: None,
             fixed_size: None,
             last_mvp: None,
+            show_grid: true,
             dirty: true,
         }
     }
@@ -302,6 +304,7 @@ impl ModelViewer {
     pub fn init_renderer(&mut self, render_state: &egui_wgpu::RenderState) {
         if self.renderer.is_none() {
             let mut gpu = GpuRenderer::new(render_state, 1, 1, self.clear_color);
+            gpu.set_show_grid(self.show_grid);
             if let Some(mesh) = self.pending_gpu_mesh.take() {
                 gpu.upload_mesh(&mesh);
             }
@@ -353,6 +356,28 @@ impl ModelViewer {
     pub fn reset_camera(&mut self) {
         self.camera.reset_to(&self.home_camera);
         self.dirty = true;
+    }
+
+    /// Enable or disable the base grid and X/Y/Z axes overlay (default: `true`).
+    pub fn with_show_grid(mut self, show_grid: bool) -> Self {
+        self.set_show_grid(show_grid);
+        self
+    }
+
+    /// Show or hide the base grid and X/Y/Z axes overlay.
+    pub fn set_show_grid(&mut self, show_grid: bool) {
+        if self.show_grid != show_grid {
+            self.show_grid = show_grid;
+            if let Some(ref mut gpu) = self.renderer {
+                gpu.set_show_grid(show_grid);
+            }
+            self.dirty = true;
+        }
+    }
+
+    /// Whether the base grid and axes overlay is currently visible.
+    pub fn show_grid(&self) -> bool {
+        self.show_grid
     }
 
     /// Enable or disable automatic camera framing when a new model finishes loading (default: `true`).

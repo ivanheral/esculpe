@@ -59,12 +59,15 @@ pub(crate) struct GpuRenderer {
     samplers: HashMap<SamplerKey, wgpu::Sampler>,
     primitives: Vec<GpuPrimitive>,
     clear_color: wgpu::Color,
-    // Gizmo estático: grid en el plano base + ejes X/Y/Z.
+    // Gizmo estático: grid en el plano base (ajustado a la base del modelo) + ejes X/Y/Z.
     gizmo_pipeline: wgpu::RenderPipeline,
     gizmo_bind_group: wgpu::BindGroup,
     gizmo_vertex_buffer: wgpu::Buffer,
     gizmo_index_buffer: wgpu::Buffer,
     gizmo_index_count: u32,
+    gizmo_y: f32,
+    gizmo_dark_bg: bool,
+    show_grid: bool,
 }
 
 impl Drop for GpuRenderer {
@@ -310,10 +313,25 @@ fn gv(p: [f32; 3], c: [f32; 4]) -> GizmoVertex {
     GizmoVertex { position: p, normal: [0.0; 3], color: c, tex_coord: [0.0; 2] }
 }
 
-/// Grid en el plano base (y=-1, porque el loader normaliza el modelo a [-1,1]³)
-/// + ejes: X rojo, Y verde, Z azul.
-fn build_gizmo() -> (Vec<GizmoVertex>, Vec<u32>) {
-    let grid_c = [0.28, 0.28, 0.30, 1.0];
+fn srgb_to_linear_f32(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn is_dark_color(c: wgpu::Color) -> bool {
+    let luma = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    c.a <= 0.01 || luma < 0.5
+}
+
+/// Grid en el plano base (`base_y`, ajustado al mínimo Y normalizado del modelo)
+/// + ejes: X rojo, Y verde, Z azul. Los colores se pasan en espacio lineal.
+fn build_gizmo(base_y: f32, dark_bg: bool) -> (Vec<GizmoVertex>, Vec<u32>) {
+    let grid_srgb = if dark_bg { 0.30_f32 } else { 0.78_f32 };
+    let grid_lin = srgb_to_linear_f32(grid_srgb);
+    let grid_c = [grid_lin, grid_lin, grid_lin, 1.0];
     let mut v = Vec::new();
     let mut idx = Vec::new();
     let line = |v: &mut Vec<GizmoVertex>, idx: &mut Vec<u32>, a: [f32; 3], b: [f32; 3], c: [f32; 4]| {
@@ -323,17 +341,33 @@ fn build_gizmo() -> (Vec<GizmoVertex>, Vec<u32>) {
         idx.extend_from_slice(&[n, n + 1]);
     };
     // Grid: líneas paralelas a X y a Z, de -1 a 1 en pasos de 0.25.
-    let mut t = -1.0;
-    while t <= 1.001 {
-        line(&mut v, &mut idx, [t as f32, -1.0, -1.0], [t as f32, -1.0, 1.0], grid_c);
-        line(&mut v, &mut idx, [-1.0, -1.0, t as f32], [1.0, -1.0, t as f32], grid_c);
-        t += 0.25;
+    for step in 0..=8 {
+        let t = -1.0_f32 + step as f32 * 0.25_f32;
+        line(&mut v, &mut idx, [t, base_y, -1.0], [t, base_y, 1.0], grid_c);
+        line(&mut v, &mut idx, [-1.0, base_y, t], [1.0, base_y, t], grid_c);
     }
-    // Ejes sobre el plano base + vertical.
-    line(&mut v, &mut idx, [-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.85, 0.15, 0.15, 1.0]); // X rojo
-    line(&mut v, &mut idx, [0.0, -1.0, -1.0], [0.0, -1.0, 1.0], [0.15, 0.35, 0.90, 1.0]); // Z azul
-    line(&mut v, &mut idx, [0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.15, 0.75, 0.25, 1.0]); // Y verde
+    // Ejes sobre el plano base + eje vertical Y.
+    let axis_top = (base_y + 1.2).max(1.0);
+    line(&mut v, &mut idx, [-1.0, base_y, 0.0], [1.0, base_y, 0.0], [0.75, 0.04, 0.04, 1.0]); // X rojo
+    line(&mut v, &mut idx, [0.0, base_y, -1.0], [0.0, base_y, 1.0], [0.04, 0.14, 0.80, 1.0]); // Z azul
+    line(&mut v, &mut idx, [0.0, base_y, 0.0], [0.0, axis_top, 0.0], [0.04, 0.55, 0.08, 1.0]); // Y verde
     (v, idx)
+}
+
+fn compute_mesh_min_y(mesh: &MeshData) -> f32 {
+    let mut min_y = f32::INFINITY;
+    for prim in &mesh.primitives {
+        for v in &prim.vertices {
+            if v.position[1].is_finite() {
+                min_y = min_y.min(v.position[1]);
+            }
+        }
+    }
+    if min_y.is_finite() {
+        min_y.clamp(-1.0, 1.0)
+    } else {
+        -1.0
+    }
 }
 
 fn create_gizmo_pipeline(
@@ -536,11 +570,13 @@ impl GpuRenderer {
         );
 
         // Gizmo: geometría + pipeline de líneas + bind group unlit con textura blanca.
-        let (gizmo_verts, gizmo_idxs) = build_gizmo();
+        let gizmo_y = -1.0_f32;
+        let gizmo_dark_bg = is_dark_color(clear_color);
+        let (gizmo_verts, gizmo_idxs) = build_gizmo(gizmo_y, gizmo_dark_bg);
         let gizmo_vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Gizmo Vertex Buffer"),
             contents: bytemuck::cast_slice(&gizmo_verts),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let gizmo_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Gizmo Index Buffer"),
@@ -591,6 +627,9 @@ impl GpuRenderer {
             gizmo_vertex_buffer,
             gizmo_index_buffer,
             gizmo_index_count: gizmo_idxs.len() as u32,
+            gizmo_y,
+            gizmo_dark_bg,
+            show_grid: true,
         }
     }
 
@@ -629,12 +668,30 @@ impl GpuRenderer {
         true
     }
 
+    fn rebuild_gizmo_if_needed(&mut self, base_y: f32, dark_bg: bool) {
+        if (self.gizmo_y - base_y).abs() <= 1e-4 && self.gizmo_dark_bg == dark_bg {
+            return;
+        }
+        let (gizmo_verts, _) = build_gizmo(base_y, dark_bg);
+        self.queue
+            .write_buffer(&self.gizmo_vertex_buffer, 0, bytemuck::cast_slice(&gizmo_verts));
+        self.gizmo_y = base_y;
+        self.gizmo_dark_bg = dark_bg;
+    }
+
     pub fn set_clear_color(&mut self, color: wgpu::Color) {
         self.clear_color = color;
+        let dark_bg = is_dark_color(color);
+        self.rebuild_gizmo_if_needed(self.gizmo_y, dark_bg);
+    }
+
+    pub fn set_show_grid(&mut self, show: bool) {
+        self.show_grid = show;
     }
 
     pub fn clear_mesh(&mut self) {
         self.primitives.clear();
+        self.rebuild_gizmo_if_needed(-1.0, self.gizmo_dark_bg);
     }
 
     fn sampler_for(&mut self, key: SamplerKey) -> &wgpu::Sampler {
@@ -792,6 +849,8 @@ impl GpuRenderer {
         gpu_primitives.sort_by_key(|p| p.is_blend);
 
         self.primitives = gpu_primitives;
+        let min_y = compute_mesh_min_y(mesh);
+        self.rebuild_gizmo_if_needed(min_y, self.gizmo_dark_bg);
     }
 
     pub fn render(&self, mvp: &Mat4, key_light_dir: Vec3, fill_light_dir: Vec3) {
@@ -834,12 +893,14 @@ impl GpuRenderer {
                 multiview_mask: None,
             });
 
-            pass.set_bind_group(0, &self.scene_bind_group, &[]);
-            pass.set_pipeline(&self.gizmo_pipeline);
-            pass.set_bind_group(1, &self.gizmo_bind_group, &[]);
-            pass.set_vertex_buffer(0, self.gizmo_vertex_buffer.slice(..));
-            pass.set_index_buffer(self.gizmo_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.gizmo_index_count, 0, 0..1);
+            if self.show_grid {
+                pass.set_bind_group(0, &self.scene_bind_group, &[]);
+                pass.set_pipeline(&self.gizmo_pipeline);
+                pass.set_bind_group(1, &self.gizmo_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.gizmo_vertex_buffer.slice(..));
+                pass.set_index_buffer(self.gizmo_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.gizmo_index_count, 0, 0..1);
+            }
 
             if !self.primitives.is_empty() {
                 pass.set_bind_group(0, &self.scene_bind_group, &[]);
