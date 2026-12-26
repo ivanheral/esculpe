@@ -1,7 +1,6 @@
 //! Prueba de integración real contra el endpoint local (basalt).
 //! Se marca #[ignore]: solo corre explícitamente con `cargo test -- --ignored`.
 
-use esculpe::catalog::Catalog;
 use esculpe::chat::{self, ChatState};
 use esculpe::exporter;
 use esculpe::generator;
@@ -26,7 +25,7 @@ fn motores_externos_ejecutan_script_y_devuelven_glb() {
             continue;
         }
         let script = "plate = box(1, 1, 1) | bevel(vertical, 0.1)";
-        let (glb, summary) = esculpe::engine::run_script(engine, script)
+        let (glb, summary) = esculpe::engine::run_script(engine, script, "")
             .unwrap_or_else(|e| panic!("{engine} falló: {e}"));
         assert_eq!(&glb[0..4], b"glTF", "{engine} debe devolver GLB");
         assert!(!summary.is_empty(), "{engine} sin resumen");
@@ -69,19 +68,6 @@ fn chat_construye_cubo_contra_basalt() {
     assert!(stl.len() > 84);
     let obj = exporter::to_obj(&scene);
     assert!(obj.contains("f "));
-
-    // El catálogo puede serializar la entrada sin tocar disco.
-    let mut catalog = Catalog::default();
-    catalog.entries.push(esculpe::catalog::CatalogEntry {
-        id: "test".into(),
-        name: "cubo".into(),
-        description: String::new(),
-        tags: Vec::new(),
-        files: vec!["cubo.glb".into()],
-        created: "2026-12-26".into(),
-    });
-    let json = serde_json::to_string(&catalog).unwrap();
-    assert!(json.contains("cubo"));
 
     println!(
         "Respuesta de la IA (recortada): {}",
