@@ -58,9 +58,11 @@ impl EsculpeApp {
         ctx.set_visuals(visuals);
     }
 
-    /// Color de fondo del visor según el tema.
+    /// Color de fondo del visor: modo oscuro del visor (independiente del tema).
     fn viewer_bg(&self) -> egui::Color32 {
-        if self.settings.theme == "light" {
+        if self.settings.viewer_bg_dark {
+            egui::Color32::from_rgb(28, 31, 36)
+        } else if self.settings.theme == "light" {
             egui::Color32::from_rgb(241, 241, 244)
         } else {
             egui::Color32::from_rgb(28, 31, 36)
@@ -109,114 +111,105 @@ impl EsculpeApp {
         }
     }
 
-    fn settings_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_settings;
-        let accent = egui::Color32::from_rgb(88, 166, 255);
-        egui::Window::new("Ajustes")
-            .open(&mut open)
-            .resizable(false)
-            .collapsible(false)
-            .default_width(460.0)
-            .show(ctx, |ui| {
-                ui.add_space(4.0);
-                ui.colored_label(egui::Color32::GRAY, "IA local");
-                ui.add_space(2.0);
-                egui::Grid::new("settings-ia")
-                    .spacing([10.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label("Endpoint");
-                        ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.endpoint));
-                        ui.end_row();
-                        ui.label("Modelo");
-                        ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.model));
-                        ui.end_row();
-                        ui.label("API key");
-                        ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.api_key));
-                        ui.end_row();
-                        ui.label("Temperatura");
-                        ui.add(egui::Slider::new(&mut self.settings.temperature, 0.0..=2.0).show_value(true));
-                        ui.end_row();
-                    });
-
-                ui.add_space(10.0);
-                ui.colored_label(egui::Color32::GRAY, "Modelado");
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.label("Motor preferido");
-                    egui::ComboBox::from_id_salt("engine_pref")
-                        .selected_text(match self.settings.engine_pref.as_str() {
-                            "bob" => "Bob",
-                            "sculta" => "Sculta",
-                            _ => "Auto",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.settings.engine_pref, "auto".into(), "Auto");
-                            ui.selectable_value(&mut self.settings.engine_pref, "bob".into(), "Bob");
-                            ui.selectable_value(&mut self.settings.engine_pref, "sculta".into(), "Sculta");
-                        });
+    /// Panel de ajustes inline (dentro de la ventana, sin popup).
+    fn settings_panel(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let accent = egui::Color32::from_rgb(47, 111, 222);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(2.0);
+            ui.colored_label(egui::Color32::GRAY, "IA local");
+            ui.add_space(2.0);
+            egui::Grid::new("settings-ia")
+                .spacing([10.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Endpoint");
+                    ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.endpoint));
+                    ui.end_row();
+                    ui.label("Modelo");
+                    ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.model));
+                    ui.end_row();
+                    ui.label("API key");
+                    ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.api_key));
+                    ui.end_row();
+                    ui.label("Temperatura");
+                    ui.add(egui::Slider::new(&mut self.settings.temperature, 0.0..=2.0).show_value(true));
+                    ui.end_row();
                 });
-                ui.add_space(4.0);
-                for (label, engine, path_field) in [
-                    ("Bob", "bob", &mut self.settings.bob_path),
-                    ("Sculta", "sculta", &mut self.settings.sculta_path),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        let found =
-                            crate::engine::find_binary(engine, path_field).is_some();
-                        ui.colored_label(
-                            if found { egui::Color32::from_rgb(120, 200, 120) } else { egui::Color32::from_rgb(220, 120, 120) },
-                            if found { "detectado" } else { "no encontrado" },
-                        );
-                        if ui.small_button("⟳ actualizar").clicked() {
-                            match crate::engine::update(engine) {
-                                Ok(msg) => self.status = msg,
-                                Err(e) => self.status = format!("{engine}: {e}"),
-                            }
-                        }
+
+            ui.add_space(10.0);
+            ui.colored_label(egui::Color32::GRAY, "Modelado");
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label("Motor preferido");
+                egui::ComboBox::from_id_salt("engine_pref")
+                    .selected_text(match self.settings.engine_pref.as_str() {
+                        "bob" => "Bob",
+                        "sculta" => "Sculta",
+                        _ => "Auto",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.settings.engine_pref, "auto".into(), "Auto");
+                        ui.selectable_value(&mut self.settings.engine_pref, "bob".into(), "Bob");
+                        ui.selectable_value(&mut self.settings.engine_pref, "sculta".into(), "Sculta");
                     });
-                    ui.add_sized(
-                        [380.0, 0.0],
-                        egui::TextEdit::singleline(path_field)
-                            .hint_text(format!("ruta del binario {engine} (vacío = automático)")),
+            });
+            ui.add_space(4.0);
+            for (label, engine, path_field) in [
+                ("Bob", "bob", &mut self.settings.bob_path),
+                ("Sculta", "sculta", &mut self.settings.sculta_path),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    let found = crate::engine::find_binary(engine, path_field).is_some();
+                    ui.colored_label(
+                        if found { egui::Color32::from_rgb(120, 200, 120) } else { egui::Color32::from_rgb(220, 120, 120) },
+                        if found { "detectado" } else { "no encontrado" },
                     );
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label("Tema");
-                    egui::ComboBox::from_id_salt("theme")
-                        .selected_text(self.settings.theme.clone())
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.settings.theme, "dark".into(), "dark");
-                            ui.selectable_value(&mut self.settings.theme, "light".into(), "light");
-                        });
-                });
-
-                ui.add_space(10.0);
-                ui.colored_label(egui::Color32::GRAY, "Prompt de sistema");
-                let mut prompt = self.settings.system_prompt.clone();
-                ui.add(egui::TextEdit::multiline(&mut prompt).desired_rows(4));
-                if prompt != self.settings.system_prompt {
-                    self.settings.system_prompt = prompt;
-                }
-
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new("Guardar").color(accent))).clicked() {
-                        match self.settings.save() {
-                            Ok(()) => {
-                                self.status = "Ajustes guardados.".into();
-                                self.apply_theme(ctx.clone());
-                                self.viewer.set_background_color(self.viewer_bg());
-                                self.show_settings = false;
-                            }
-                            Err(e) => self.status = format!("Error al guardar ajustes: {e}"),
+                    if ui.small_button("⟳ actualizar").clicked() {
+                        match crate::engine::update(engine) {
+                            Ok(msg) => self.status = msg,
+                            Err(e) => self.status = format!("{engine}: {e}"),
                         }
                     }
                 });
-                ui.add_space(2.0);
+                ui.add_sized(
+                    [380.0, 0.0],
+                    egui::TextEdit::singleline(path_field)
+                        .hint_text(format!("ruta del binario {engine} (vacío = automático)")),
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("Tema");
+                egui::ComboBox::from_id_salt("theme")
+                    .selected_text(self.settings.theme.clone())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.settings.theme, "dark".into(), "dark");
+                        ui.selectable_value(&mut self.settings.theme, "light".into(), "light");
+                    });
             });
-        self.show_settings = open;
+
+            ui.add_space(10.0);
+            ui.colored_label(egui::Color32::GRAY, "Prompt de sistema");
+            let mut prompt = self.settings.system_prompt.clone();
+            ui.add(egui::TextEdit::multiline(&mut prompt).desired_rows(4));
+            if prompt != self.settings.system_prompt {
+                self.settings.system_prompt = prompt;
+            }
+
+            ui.add_space(10.0);
+            if ui.add(egui::Button::new(egui::RichText::new("Guardar").color(accent))).clicked() {
+                match self.settings.save() {
+                    Ok(()) => {
+                        self.status = "Ajustes guardados.".into();
+                        self.apply_theme(ctx);
+                        self.viewer.set_background_color(self.viewer_bg());
+                    }
+                    Err(e) => self.status = format!("Error al guardar ajustes: {e}"),
+                }
+            }
+            ui.add_space(2.0);
+        });
     }
 
     fn attach_image(&mut self) {
@@ -326,15 +319,19 @@ impl EsculpeApp {
             }
             input_ui.add_space(4.0);
         }
-        let text_response = input_ui.text_edit_multiline(&mut self.chat.input);
+        // Textarea a todo el ancho; botones debajo.
+        let text_response = input_ui.add_sized(
+            egui::vec2(input_ui.available_width().max(120.0), 52.0),
+            egui::TextEdit::multiline(&mut self.chat.input),
+        );
         let enter_pressed = text_response.lost_focus()
             && input_ui.input(|i| i.key_pressed(egui::Key::Enter));
         input_ui.horizontal(|ui| {
             let send_btn = egui::Button::new(
-                egui::RichText::new("➤  enviar").color(egui::Color32::WHITE).strong(),
+                egui::RichText::new("✈  enviar").color(egui::Color32::WHITE).strong(),
             )
             .fill(accent)
-            .min_size(egui::vec2(90.0, 28.0));
+            .min_size(egui::vec2(96.0, 28.0));
             if ui.add(send_btn).clicked() && !self.chat.busy {
                 chat::send(&mut self.chat, &self.settings);
             }
@@ -416,6 +413,7 @@ impl eframe::App for EsculpeApp {
 
         // Visor 3D cuadrado (altura completa) + chat ocupando todo el resto.
         let mut gear_clicked = false;
+        let mut viewer_dark_clicked = false;
         egui::CentralPanel::default().show(ui, |ui| {
             let area = ui.available_rect_before_wrap();
             let sep = 8.0;
@@ -425,55 +423,87 @@ impl eframe::App for EsculpeApp {
                 egui::pos2(area.min.x + side + sep, area.min.y),
                 egui::vec2((area.max.x - area.min.x - side - sep).max(80.0), area.height()),
             );
+            let light = self.settings.theme == "light";
 
             self.viewer.set_size(Some(egui::vec2(side, side)));
             let mut viewer_ui = ui.new_child(egui::UiBuilder::new().max_rect(viewer_rect));
-            self.viewer.show(&mut viewer_ui);
+            if self.show_settings {
+                // Ajustes inline en el área del visor (sin popup).
+                let frame = egui::Frame::group(ui.style())
+                    .fill(if light {
+                        egui::Color32::WHITE
+                    } else {
+                        egui::Color32::from_rgb(30, 33, 38)
+                    })
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(12));
+                frame.show(&mut viewer_ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("Ajustes");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("✕ cerrar").clicked() {
+                                gear_clicked = true;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    self.settings_panel(ui);
+                });
+            } else {
+                self.viewer.show(&mut viewer_ui);
+                // Borde sutil redondeado, igual que el textarea del chat.
+                let border = if light {
+                    egui::Color32::from_gray(208)
+                } else {
+                    egui::Color32::from_gray(72)
+                };
+                ui.painter().rect_stroke(
+                    viewer_rect.shrink(0.5),
+                    egui::CornerRadius::same(8),
+                    egui::Stroke::new(1.0, border),
+                    egui::StrokeKind::Middle,
+                );
+            }
 
             let mut chat_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat_rect));
             self.chat_panel(&mut chat_ui);
 
-            // Borde sutil alrededor del visor.
-            let light = self.settings.theme == "light";
-            let border = if light {
-                egui::Color32::from_gray(208)
-            } else {
-                egui::Color32::from_gray(72)
-            };
-            ui.painter().rect_stroke(
-                viewer_rect.shrink(0.5),
-                egui::CornerRadius::ZERO,
-                egui::Stroke::new(1.0, border),
-                egui::StrokeKind::Middle,
-            );
-
-            // Engranaje fijado arriba a la izquierda del visor.
-            egui::Area::new(egui::Id::new("gear_overlay"))
+            // Controles flotantes arriba a la izquierda del visor: engranaje + fondo oscuro.
+            egui::Area::new(egui::Id::new("viewer_controls"))
                 .fixed_pos(viewer_rect.min + egui::vec2(10.0, 10.0))
                 .show(ui.ctx(), |ui| {
+                    let bg = if light {
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(30, 33, 38, 200)
+                    };
                     let frame = egui::Frame::group(ui.style())
-                        .fill(if light {
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200)
-                        } else {
-                            egui::Color32::from_rgba_unmultiplied(30, 33, 38, 200)
-                        })
+                        .fill(bg)
                         .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::symmetric(6, 2));
+                        .inner_margin(egui::Margin::symmetric(4, 2));
                     frame.show(ui, |ui| {
-                        if ui
-                            .add(egui::Button::new(egui::RichText::new("⚙").size(15.0))
-                                .fill(egui::Color32::TRANSPARENT))
-                            .clicked()
-                        {
-                            gear_clicked = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::Button::new(egui::RichText::new("⚙").size(15.0))
+                                    .fill(egui::Color32::TRANSPARENT))
+                                .clicked()
+                            {
+                                gear_clicked = true;
+                            }
+                            if ui
+                                .add(egui::Button::new(egui::RichText::new(if self.settings.viewer_bg_dark { "☀" } else { "🌙" }).size(13.0))
+                                    .fill(egui::Color32::TRANSPARENT))
+                                .clicked()
+                            {
+                                viewer_dark_clicked = true;
+                            }
+                        });
                     });
                 });
 
             // Toast de estado abajo a la izquierda del visor (solo si hay mensaje).
             if !self.status.is_empty() {
-                let pos = viewer_rect.min
-                    + egui::vec2(12.0, (side - 40.0).max(0.0));
+                let pos = viewer_rect.min + egui::vec2(12.0, (side - 40.0).max(0.0));
                 egui::Area::new(egui::Id::new("status_toast"))
                     .fixed_pos(pos)
                     .show(ui.ctx(), |ui| {
@@ -495,12 +525,14 @@ impl eframe::App for EsculpeApp {
                     });
             }
         });
+        if viewer_dark_clicked {
+            self.settings.viewer_bg_dark = !self.settings.viewer_bg_dark;
+            self.viewer.set_background_color(self.viewer_bg());
+            let _ = self.settings.save();
+        }
         if gear_clicked {
             self.show_settings = !self.show_settings;
         }
 
-        if self.show_settings {
-            self.settings_window(ui.ctx());
-        }
     }
 }

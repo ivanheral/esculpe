@@ -27,6 +27,8 @@ pub struct Settings {
     pub bob_path: String,
     /// Motor preferido por la IA: "auto" | "bob" | "sculta".
     pub engine_pref: String,
+    /// Fondo oscuro en el visor 3D (independiente del tema de la UI).
+    pub viewer_bg_dark: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +44,7 @@ impl Default for Settings {
             sculta_path: String::new(),
             bob_path: String::new(),
             engine_pref: "auto".into(),
+            viewer_bg_dark: false,
         }
     }
 }
