@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- WiX v3/v4: instalador MSI de esculpe con desinstalador y opción de carpeta. -->
+<!-- WiX v3: instalador MSI de esculpe con desinstalador y opción de carpeta. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <?define UpgradeCode = "*"?>
-  <Product Id="*" Name="esculpe" Language="1033" Version="0.1.0"
+  <?define UpgradeCode = "8F4C2B71-6A9D-4E3B-9C12-7D8E5F0A1B2C"?>
+  <Product Id="*" Name="esculpe" Language="3082" Version="0.1.0"
            Manufacturer="ivanheral" UpgradeCode="$(var.UpgradeCode)">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
     <MajorUpgrade DowngradeErrorMessage="Ya existe una versión más reciente de esculpe." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Opción de carpeta de instalación -->
-    <Property Id="TARGETDIR" Secure="yes" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
     <UI>
       <UIRef Id="WixUI_InstallDir" />
     </UI>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFilesFolder">
+      <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="esculpe" />
       </Directory>
       <Directory Id="ProgramMenuFolder">
@@ -25,18 +25,23 @@
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <Component Id="MainExecutable" Guid="*">
-        <File Id="EsculpeExe" Source="!(wix.ExePath)" KeyPath="yes" />
+        <File Id="EsculpeExe" Source="$(var.ExePath)" KeyPath="yes" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
-        <RegistryValue Root="HKMU" Key…ype="***" Value="0.1.0" />
+      </Component>
+      <Component Id="AppMetadata" Guid="*">
+        <RegistryValue Root="HKLM" Key="Software\ivanheral\esculpe" Name="Version"
+                       Type="string" Value="0.1.0" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
     <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
-      <Component Id="Shortcut" Guid="*">
+      <Component Id="StartMenuShortcutComponent" Guid="*">
         <Shortcut Id="StartMenuShortcut" Name="esculpe"
+                  Description="Modelador 3D con chat de IA local"
                   Target="[#EsculpeExe]" WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveShortcutFolder" On="uninstall" />
-        <RegistryValue Root="HKMU" Key…cut" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\ivanheral\esculpe" Name="Shortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 

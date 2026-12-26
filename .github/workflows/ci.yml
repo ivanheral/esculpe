@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  check:
+    name: Build, test y clippy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Dependencias de sistema en Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev pkg-config
+      - name: Tests unitarios (esculpe)
+        run: cargo test --lib
+      - name: Tests del visor vendorizado
+        run: cargo test --manifest-path third_party/egui_model_viewer/Cargo.toml --lib
+      - name: Clippy estricto
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Compilar tests de integración (sin ejecutar los #[ignore])
+        run: cargo test --tests --no-run

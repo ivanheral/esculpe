@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Crea el bundle .app de esculpe en macOS.
-# Uso: ./bundle.sh  (requiere cargo build --release universal o por defecto)
+# Uso: ./bundle.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(dirname "$SCRIPT_DIR")"
+ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
 APP="$ROOT/esculpe.app"
 
 BIN="$ROOT/target/release/esculpe"
@@ -15,6 +15,7 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/esculpe"
+chmod 755 "$APP/Contents/MacOS/esculpe"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

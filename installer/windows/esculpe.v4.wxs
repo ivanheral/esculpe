@@ -1,0 +1,49 @@
+<!-- WiX v4+: instalador MSI de esculpe con desinstalador y opción de carpeta. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="esculpe" Language="3082" Version="0.1.0"
+           Manufacturer="ivanheral"
+           UpgradeCode="8F4C2B71-6A9D-4E3B-9C12-7D8E5F0A1B2C"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="Ya existe una versión más reciente de esculpe." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Opción de carpeta de instalación -->
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <ui:WixUI Id="WixUI_InstallDir" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="esculpe" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="esculpe" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="*">
+        <File Id="EsculpeExe" Source="$(var.ExePath)" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      </Component>
+      <Component Id="AppMetadata" Guid="*">
+        <RegistryValue Root="HKLM" Key="Software\ivanheral\esculpe" Name="Version"
+                       Type="string" Value="0.1.0" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcutComponent" Guid="*">
+        <Shortcut Id="StartMenuShortcut" Name="esculpe"
+                  Description="Modelador 3D con chat de IA local"
+                  Target="[#EsculpeExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveShortcutFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\ivanheral\esculpe" Name="Shortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Product" Title="esculpe" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+    </Feature>
+  </Package>
+</Wix>
