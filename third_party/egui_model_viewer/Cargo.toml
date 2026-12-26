@@ -1,0 +1,21 @@
+[package]
+name = "egui_model_viewer"
+version = "0.1.0"
+edition = "2024"
+description = "Visor GLB embebible para egui+wgpu (vendorizado con parche de grid/ejes)"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "egui_model_viewer"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.13.1"
+bytemuck = { version = "1.25", features = ["derive"] }
+egui = { version = "0.35", default-features = false }
+egui-wgpu = "0.35"
+glam = "0.34"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_materials_unlit", "KHR_materials_emissive_strength"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+thiserror = "2.0"
+urlencoding = "2.1"

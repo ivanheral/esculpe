@@ -33,7 +33,7 @@ impl Default for Settings {
             api_key: String::new(),
             temperature: 0.7,
             system_prompt: SYSTEM_PROMPT.into(),
-            theme: "dark".into(),
+            theme: "light".into(),
             export_formats: vec!["glb".into(), "stl".into(), "obj".into()],
             sculta_path: String::new(),
         }

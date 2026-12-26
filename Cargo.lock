@@ -945,8 +945,6 @@ dependencies = [
 [[package]]
 name = "egui_model_viewer"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e82296bab99784c4b17017bea72b495c7e4554f76e17a3de93b3de0ba6ead78f"
 dependencies = [
  "base64 0.13.1",
  "bytemuck",

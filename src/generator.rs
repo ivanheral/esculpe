@@ -193,6 +193,21 @@ mod tests {
     }
 
     #[test]
+    fn glb_exportado_se_parsea_en_el_visor() {
+        // El visor (egui_model_viewer) debe poder cargar nuestro GLB exportado.
+        let mut scene = crate::mesh::Scene::default();
+        let actions = parse_actions(
+            "```esculpe\n{\"actions\":[{\"op\":\"add\",\"kind\":\"cube\",\"size\":1.0}]}\n```",
+        )
+        .unwrap();
+        apply(&mut scene, &actions).unwrap();
+        let glb = crate::exporter::to_glb(&scene);
+        let parsed = egui_model_viewer::loader::load_glb_bytes(glb)
+            .expect("el GLB exportado debe parsearse en el visor");
+        assert!(!parsed.primitives.is_empty(), "el GLB debe contener primitivas");
+    }
+
+    #[test]
     fn rejects_zero_size() {
         let text = "```esculpe\n{\"actions\":[{\"op\":\"add\",\"kind\":\"sphere\",\"size\":0.0}]}\n```";
         let actions = parse_actions(text).unwrap();

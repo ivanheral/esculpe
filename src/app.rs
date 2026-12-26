@@ -22,9 +22,14 @@ pub struct EsculpeApp {
 impl EsculpeApp {
     pub fn new(cc: &CreationContext<'_>) -> Self {
         let settings = Settings::load();
+        let viewer_bg = if settings.theme == "light" {
+            egui::Color32::from_rgb(241, 241, 244)
+        } else {
+            egui::Color32::from_rgb(28, 31, 36)
+        };
         let app = Self {
             viewer: ModelViewer::new_optional(cc.wgpu_render_state.as_ref())
-                .with_background_color(egui::Color32::from_rgb(30, 38, 51)),
+                .with_background_color(viewer_bg),
             scene: Scene::default(),
             chat: ChatState::default(),
             settings,
@@ -35,13 +40,31 @@ impl EsculpeApp {
         app
     }
 
+    /// Aplica el tema a egui (redondeado y moderno).
     fn apply_theme(&self, ctx: egui::Context) {
-        let visuals = if self.settings.theme == "light" {
+        let mut visuals = if self.settings.theme == "light" {
             egui::Visuals::light()
         } else {
             egui::Visuals::dark()
         };
+        let accent = egui::Color32::from_rgb(47, 111, 222);
+        visuals.window_corner_radius = egui::CornerRadius::same(12);
+        visuals.menu_corner_radius = egui::CornerRadius::same(10);
+        visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
+        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
+        visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
+        visuals.selection.bg_fill = accent;
         ctx.set_visuals(visuals);
+    }
+
+    /// Color de fondo del visor según el tema.
+    fn viewer_bg(&self) -> egui::Color32 {
+        if self.settings.theme == "light" {
+            egui::Color32::from_rgb(241, 241, 244)
+        } else {
+            egui::Color32::from_rgb(28, 31, 36)
+        }
     }
 
     /// Reconstruye el GLB de la escena y lo carga en el visor.
@@ -154,6 +177,7 @@ impl EsculpeApp {
                             Ok(()) => {
                                 self.status = "Ajustes guardados.".into();
                                 self.apply_theme(ctx.clone());
+                                self.viewer.set_background_color(self.viewer_bg());
                                 self.show_settings = false;
                             }
                             Err(e) => self.status = format!("Error al guardar ajustes: {e}"),
@@ -186,9 +210,19 @@ impl EsculpeApp {
     }
 
     fn chat_panel(&mut self, ui: &mut egui::Ui) {
-        let accent = egui::Color32::from_rgb(88, 166, 255);
-        let bubble_user = egui::Color32::from_rgb(38, 62, 92);
-        let bubble_ai = egui::Color32::from_rgb(33, 37, 44);
+        let light = self.settings.theme == "light";
+        let accent = egui::Color32::from_rgb(47, 111, 222);
+        let bubble_user = accent;
+        let bubble_ai = if light {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_rgb(33, 37, 44)
+        };
+        let ai_stroke = if light {
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(225, 228, 233))
+        } else {
+            egui::Stroke::NONE
+        };
 
         // División explícita: historial arriba, entrada abajo.
         let area = ui.available_rect_before_wrap();
@@ -218,14 +252,19 @@ impl EsculpeApp {
                     let text = m.plain();
                     let mut frame = egui::Frame::group(ui.style())
                         .fill(bg)
-                        .corner_radius(egui::CornerRadius::same(12))
+                        .corner_radius(egui::CornerRadius::same(14))
                         .inner_margin(egui::Margin::same(10));
-                    frame.stroke = egui::Stroke::NONE;
+                    frame.stroke = if is_user { egui::Stroke::NONE } else { ai_stroke };
                     let width = (screen * 0.82).max(160.0);
                     ui.with_layout(egui::Layout::top_down(align), |ui| {
                         frame.show(ui, |ui| {
                             ui.set_max_width(width);
-                            ui.label(egui::RichText::new(&text).size(13.5));
+                            let text_color = if is_user {
+                                egui::Color32::WHITE
+                            } else {
+                                ui.visuals().text_color()
+                            };
+                            ui.label(egui::RichText::new(&text).size(13.5).color(text_color));
                         });
                         ui.add_space(6.0);
                     });
@@ -261,9 +300,12 @@ impl EsculpeApp {
         let enter_pressed = text_response.lost_focus()
             && input_ui.input(|i| i.key_pressed(egui::Key::Enter));
         input_ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(egui::RichText::new("➤ enviar").color(accent))).clicked()
-                && !self.chat.busy
-            {
+            let send_btn = egui::Button::new(
+                egui::RichText::new("➤  enviar").color(egui::Color32::WHITE).strong(),
+            )
+            .fill(accent)
+            .min_size(egui::vec2(90.0, 28.0));
+            if ui.add(send_btn).clicked() && !self.chat.busy {
                 chat::send(&mut self.chat, &self.settings);
             }
             if ui.small_button("📎 imagen").clicked() {
@@ -299,6 +341,10 @@ impl eframe::App for EsculpeApp {
 
         if chat::poll_pending(&mut self.chat) {
             self.process_ai_reply();
+        }
+        // Mantener frames hasta que la IA responda y el visor termine de cargar.
+        if self.chat.busy || self.viewer.is_loading() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
 
         // Barra superior mínima: logo, estado y engranaje.
