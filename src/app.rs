@@ -4,7 +4,6 @@
 use eframe::CreationContext;
 use egui_model_viewer::ModelViewer;
 
-use crate::catalog::Catalog;
 use crate::chat::{self, ChatState};
 use crate::exporter;
 use crate::generator;
@@ -16,10 +15,7 @@ pub struct EsculpeApp {
     scene: Scene,
     chat: ChatState,
     settings: Settings,
-    catalog: Catalog,
     show_settings: bool,
-    save_name: String,
-    save_description: String,
     status: String,
 }
 
@@ -32,10 +28,7 @@ impl EsculpeApp {
             scene: Scene::default(),
             chat: ChatState::default(),
             settings,
-            catalog: Catalog::load(),
             show_settings: false,
-            save_name: String::new(),
-            save_description: String::new(),
             status: "Listo. Pide una primitiva en el chat o arrastra un .glb al visor.".into(),
         };
         app.apply_theme(cc.egui_ctx.clone());
@@ -77,49 +70,6 @@ impl EsculpeApp {
                 Err(e) => self.status = format!("Error al aplicar acciones: {e}"),
             }
         }
-    }
-
-    fn save_to_catalog(&mut self) {
-        if self.scene.is_empty() {
-            self.status = "La escena está vacía: nada que guardar.".into();
-            return;
-        }
-        let name = if self.save_name.trim().is_empty() {
-            format!("modelo-{}", self.catalog.entries.len() + 1)
-        } else {
-            self.save_name.trim().to_string()
-        };
-        let base = name.to_lowercase().replace(' ', "-");
-        let dir = Catalog::models_dir();
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.status = format!("No se pudo crear {}: {e}", dir.display());
-            return;
-        }
-        let mut files = Vec::new();
-        for fmt in &self.settings.export_formats {
-            let (file, bytes): (String, Vec<u8>) = match fmt.as_str() {
-                "glb" => (format!("{base}.glb"), exporter::to_glb(&self.scene)),
-                "stl" => (format!("{base}.stl"), exporter::to_stl(&self.scene)),
-                "obj" => (format!("{base}.obj"), exporter::to_obj(&self.scene).into_bytes()),
-                other => {
-                    self.status = format!("Formato desconocido: {other}");
-                    continue;
-                }
-            };
-            match std::fs::write(dir.join(&file), &bytes) {
-                Ok(()) => files.push(file),
-                Err(e) => self.status = format!("Fallo al escribir {file}: {e}"),
-            }
-        }
-        if files.is_empty() {
-            return;
-        }
-        let n_files = files.len();
-        self.catalog
-            .add(&name, &self.save_description, Vec::new(), files);
-        self.status = format!("Guardado '{name}' en el catálogo ({n_files} fichero(s)).");
-        self.save_name.clear();
-        self.save_description.clear();
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -260,37 +210,6 @@ impl EsculpeApp {
         }
     }
 
-    fn catalog_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Catálogo");
-        ui.horizontal(|ui| {
-            ui.label("Nombre:");
-            ui.text_edit_singleline(&mut self.save_name);
-            ui.label("Descripción:");
-            ui.text_edit_singleline(&mut self.save_description);
-            if ui.button("💾 Guardar").clicked() {
-                self.save_to_catalog();
-            }
-        });
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let ids: Vec<String> = self.catalog.entries.iter().map(|e| e.id.clone()).collect();
-            let entries = self.catalog.entries.clone();
-            for (entry, id) in entries.iter().zip(ids) {
-                ui.horizontal(|ui| {
-                    ui.label(&entry.name);
-                    if ui.small_button("cargar").clicked() {
-                        if let Some(glb) = entry.files.iter().find(|f| f.ends_with(".glb")) {
-                            let path = Catalog::file_path(entry, glb);
-                            self.viewer.load_file(&path);
-                            self.status = format!("Cargado '{}' del catálogo.", entry.name);
-                        }
-                    }
-                    if ui.small_button("🗑").clicked() {
-                        self.catalog.remove(&id);
-                    }
-                });
-            }
-        });
-    }
 }
 
 impl eframe::App for EsculpeApp {
@@ -322,15 +241,37 @@ impl eframe::App for EsculpeApp {
             });
         });
 
-        // Drop de .glb/.gltf en cualquier parte.
+        // Drop: imágenes van al chat como adjunto; el resto al visor.
         let dropped = ui.ctx().input(|i| i.raw.dropped_files.clone());
         if let Some(file) = dropped.first() {
-            if let Some(bytes) = &file.bytes {
+            let ext = file
+                .path
+                .as_ref()
+                .and_then(|p| p.extension().and_then(|e| e.to_str()))
+                .or_else(|| file.name.rsplit('.').next())
+                .map(str::to_lowercase);
+            let is_image = matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"));
+            if is_image {
+                let mime = match ext.as_deref() {
+                    Some("jpg" | "jpeg") => "image/jpeg",
+                    Some("webp") => "image/webp",
+                    _ => "image/png",
+                };
+                let bytes: Option<Vec<u8>> = match (&file.bytes, &file.path) {
+                    (Some(b), _) => Some(b.to_vec()),
+                    (None, Some(p)) => std::fs::read(p).ok(),
+                    _ => None,
+                };
+                match bytes {
+                    Some(b) => {
+                        self.chat.pending_images.push(chat::image_to_data_url(&b, mime));
+                        self.status = "Imagen adjuntada al chat (arrastra y suelta).".into();
+                    }
+                    None => self.status = "No se pudo leer la imagen soltada.".into(),
+                }
+            } else if let Some(bytes) = &file.bytes {
                 self.viewer.load_bytes(bytes.to_vec());
-                self.status = format!(
-                    "Cargado {} en el visor.",
-                    file.name.clone()
-                );
+                self.status = format!("Cargado {} en el visor.", file.name.clone());
             } else if let Some(path) = &file.path {
                 self.viewer.load_file(path);
                 self.status = format!("Cargado {} en el visor.", path.display());
@@ -343,7 +284,7 @@ impl eframe::App for EsculpeApp {
             let sep = 8.0;
             let side = area.height();
             let viewer_rect = egui::Rect::from_min_size(area.min, egui::vec2(side, side));
-            let rest_rect = egui::Rect::from_min_size(
+            let chat_rect = egui::Rect::from_min_size(
                 egui::pos2(area.min.x + side + sep, area.min.y),
                 egui::vec2((area.max.x - area.min.x - side - sep).max(80.0), area.height()),
             );
@@ -352,19 +293,8 @@ impl eframe::App for EsculpeApp {
             let mut viewer_ui = ui.new_child(egui::UiBuilder::new().max_rect(viewer_rect));
             self.viewer.show(&mut viewer_ui);
 
-            let chat_h = (rest_rect.height() * 0.62).max(120.0);
-            let chat_rect = egui::Rect::from_min_size(
-                rest_rect.min,
-                egui::vec2(rest_rect.width(), chat_h),
-            );
-            let cat_rect = egui::Rect::from_min_size(
-                egui::pos2(rest_rect.min.x, chat_rect.max.y + 4.0),
-                egui::vec2(rest_rect.width(), rest_rect.max.y - chat_rect.max.y - 4.0),
-            );
             let mut chat_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat_rect));
             self.chat_panel(&mut chat_ui);
-            let mut cat_ui = ui.new_child(egui::UiBuilder::new().max_rect(cat_rect));
-            self.catalog_panel(&mut cat_ui);
         });
 
         if self.show_settings {
