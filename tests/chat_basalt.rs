@@ -9,19 +9,19 @@ use esculpe::mesh::Scene;
 use esculpe::settings::Settings;
 
 #[test]
-#[ignore = "requiere el binario sculta (ESCULPE_SCULTA o PATH)"]
-fn sculta_ejecuta_script_y_devuelve_glb() {
-    // Prueba manual: exporta ESCULPE_SCULTA=ruta\sculta.exe antes de correr.
-    let script = "box(1, 1, 1) | bevel(vertical, 0.1)";
-    match esculpe::sculta::run_script(script) {
-        Ok((glb, summary)) => {
-            assert_eq!(&glb[0..4], b"glTF");
-            assert!(summary.contains("OK"), "resumen inesperado: {summary}");
+fn motores_externos_ejecutan_script_y_devuelven_glb() {
+    // Bob y Sculta son binarios externos; si no están instalados, la prueba se salta.
+    for engine in ["bob", "sculta"] {
+        let override_path = String::new();
+        if esculpe::engine::find_binary(engine, &override_path).is_none() {
+            eprintln!("{engine} no encontrado, se salta");
+            continue;
         }
-        Err(e) => {
-            // Sin binario configurado, el error debe hablar de sculta no encontrado.
-            assert!(e.contains("Sculta no encontrado") || e.contains("sculta"), "error inesperado: {e}");
-        }
+        let script = "plate = box(1, 1, 1) | bevel(vertical, 0.1)";
+        let (glb, summary) = esculpe::engine::run_script(engine, script)
+            .unwrap_or_else(|e| panic!("{engine} falló: {e}"));
+        assert_eq!(&glb[0..4], b"glTF", "{engine} debe devolver GLB");
+        assert!(!summary.is_empty(), "{engine} sin resumen");
     }
 }
 

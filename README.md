@@ -6,7 +6,7 @@ Modelador 3D multiplataforma (Windows / Linux / macOS) con chat de IA local.
 - **Visor GLB 1:1** estilo Blender: órbita (arrastre izquierdo), pan (derecho/medio), zoom (rueda), doble clic para reset; arrastra `.glb`/`.gltf` desde el explorador para cargarlos.
 - **Chat** conectado a cualquier IA local con API OpenAI-compatible (Ollama, LM Studio, llama.cpp, …). Admite **adjuntar imágenes** (vision) para proponer cómo modelarlas.
 - **Engranaje ⚙** arriba a la derecha: endpoint, modelo, API key, temperatura, tema, formatos de exportación y prompt de sistema. Todo se persiste. Por defecto apunta a basalt (`http://127.0.0.1:8080/v1`, modelo `swift-qwen4-35b-a3b-nvfp4`).
-- La IA responde con bloques ` ```esculpe ` (primitivas nativas) o ` ```sculta ` (scripts pipe del motor [Sculta](https://github.com/wrong-nebula/sculta), GPL-3.0, proceso externo: booleanos, biselado, perforaciones…). Sculta se busca en `ESCULPE_SCULTA` → PATH → `<datos>/bin`; su ruta también es configurable en Ajustes.
+- La IA responde con bloques ` ```esculpe ` (primitivas nativas) o scripts pipe para motores externos: ` ```bob ` ([Bob](https://github.com/Bndrwe/bob), MIT) y ` ```sculta ` ([Sculta](https://github.com/wrong-nebula/sculta), GPL-3.0). Son procesos aparte (esculpe sigue MIT). Se buscan en Ajustes → `ESCULPE_<MOTOR>` → PATH → `<datos>/bin` (descárgalos de sus releases; en Windows el binario de Bob es `bob.exe`).
 - **Drag & drop**: suelta imágenes (png/jpg/webp) sobre la ventana para adjuntarlas al chat, y `.glb`/`.gltf` para cargarlas en el visor.
 
 ## Desarrollo

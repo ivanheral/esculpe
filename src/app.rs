@@ -96,14 +96,16 @@ impl EsculpeApp {
                 }
                 Err(e) => self.status = format!("Error al aplicar acciones: {e}"),
             },
-            generator::Reply::Sculta(script) => match crate::sculta::run_script(&script) {
-                Ok((glb, summary)) => {
-                    self.viewer.load_bytes(glb);
-                    let first = summary.lines().next().unwrap_or("sculta ok").to_string();
-                    self.status = format!("Sculta: {first}");
+            generator::Reply::Engine(engine, script) => {
+                match crate::engine::run_script(&engine, &script) {
+                    Ok((glb, summary)) => {
+                        self.viewer.load_bytes(glb);
+                        let first = summary.lines().next().unwrap_or("ok").to_string();
+                        self.status = format!("{engine}: {first}");
+                    }
+                    Err(e) => self.status = e,
                 }
-                Err(e) => self.status = format!("Sculta: {e}"),
-            },
+            }
         }
     }
 
@@ -139,18 +141,25 @@ impl EsculpeApp {
                 ui.add_space(10.0);
                 ui.colored_label(egui::Color32::GRAY, "Modelado");
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.label("Sculta");
-                    let found = crate::sculta::find_binary().is_some();
-                    ui.colored_label(
-                        if found { egui::Color32::from_rgb(120, 200, 120) } else { egui::Color32::from_rgb(220, 120, 120) },
-                        if found { "detectado" } else { "no encontrado" },
+                for (label, engine, path_field) in [
+                    ("Bob", "bob", &mut self.settings.bob_path),
+                    ("Sculta", "sculta", &mut self.settings.sculta_path),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        let found =
+                            crate::engine::find_binary(engine, path_field).is_some();
+                        ui.colored_label(
+                            if found { egui::Color32::from_rgb(120, 200, 120) } else { egui::Color32::from_rgb(220, 120, 120) },
+                            if found { "detectado" } else { "no encontrado" },
+                        );
+                    });
+                    ui.add_sized(
+                        [380.0, 0.0],
+                        egui::TextEdit::singleline(path_field)
+                            .hint_text(format!("ruta del binario {engine} (vacío = automático)")),
                     );
-                });
-                ui.add_sized(
-                    [380.0, 0.0],
-                    egui::TextEdit::singleline(&mut self.settings.sculta_path).hint_text("ruta del binario sculta (vacío = automático)"),
-                );
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label("Tema");

@@ -43,28 +43,32 @@ fn default_segments() -> u32 {
     24
 }
 
-/// Respuesta de la IA: acciones nativas o script de Sculta.
+/// Respuesta de la IA: acciones nativas o script de un motor externo.
 #[derive(Debug)]
 pub enum Reply {
     Actions(Vec<Action>),
-    Sculta(String),
+    /// (motor: "bob" | "sculta", script pipe)
+    Engine(String, String),
 }
 
-/// Extrae un bloque ```esculta ...``` (script pipe completo).
-pub fn extract_sculta(text: &str) -> Option<&str> {
-    let start = text.find("```sculta")?;
-    let after = &text[start + "```sculta".len()..];
+/// Extrae un bloque ```<motor> ...``` (script pipe completo).
+pub fn extract_fence<'a>(text: &'a str, engine: &str) -> Option<&'a str> {
+    let tag = format!("```{engine}");
+    let start = text.find(&tag)?;
+    let after = &text[start + tag.len()..];
     let end = after.find("```")?;
     Some(after[..end].trim())
 }
 
-/// Parsea la respuesta de la IA: script sculta si lo hay, si no acciones esculpe.
+/// Parsea la respuesta de la IA: script de motor (bob/sculta) si lo hay, si no acciones esculpe.
 pub fn parse_reply(text: &str) -> Result<Reply, String> {
-    if let Some(script) = extract_sculta(text) {
-        if script.is_empty() {
-            return Err("bloque sculta vacío".into());
+    for engine in ["bob", "sculta"] {
+        if let Some(script) = extract_fence(text, engine) {
+            if script.is_empty() {
+                return Err(format!("bloque {engine} vacío"));
+            }
+            return Ok(Reply::Engine(engine.to_string(), script.to_string()));
         }
-        return Ok(Reply::Sculta(script.to_string()));
     }
     Ok(Reply::Actions(parse_actions(text)?))
 }
@@ -178,11 +182,22 @@ mod tests {
     }
 
     #[test]
-    fn sculta_block_detected() {
-        let text = "Aquí va:\n```sculta\nbox(2,2,2) | bevel(vertical, 0.2)\n```\nlisto";
+    fn engine_blocks_detected() {
+        let text = "```sculta\nbox(2,2,2) | bevel(vertical, 0.2)\n```";
         match parse_reply(text).unwrap() {
-            Reply::Sculta(script) => assert!(script.contains("bevel")),
-            other => panic!("se esperaba Sculta, got {other:?}"),
+            Reply::Engine(engine, script) => {
+                assert_eq!(engine, "sculta");
+                assert!(script.contains("bevel"));
+            }
+            other => panic!("se esperaba Engine, got {other:?}"),
+        }
+        let text = "```bob\nplate = box(1) | cut(cyl(0.3, 2))\n```";
+        match parse_reply(text).unwrap() {
+            Reply::Engine(engine, script) => {
+                assert_eq!(engine, "bob");
+                assert!(script.contains("cut"));
+            }
+            other => panic!("se esperaba Engine, got {other:?}"),
         }
     }
 
