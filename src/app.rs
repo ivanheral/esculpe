@@ -190,11 +190,23 @@ impl EsculpeApp {
         let bubble_user = egui::Color32::from_rgb(38, 62, 92);
         let bubble_ai = egui::Color32::from_rgb(33, 37, 44);
 
+        // División explícita: historial arriba, entrada abajo.
+        let area = ui.available_rect_before_wrap();
+        let input_h = 96.0;
+        let msgs_rect = egui::Rect::from_min_size(
+            area.min,
+            egui::vec2(area.width(), (area.height() - input_h).max(40.0)),
+        );
+        let input_rect = egui::Rect::from_min_size(
+            egui::pos2(area.min.x, area.max.y - input_h),
+            egui::vec2(area.width(), input_h),
+        );
+
         // Historial: burbujas redondeadas, usuario a la derecha.
+        let mut msgs_ui = ui.new_child(egui::UiBuilder::new().max_rect(msgs_rect));
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show(&mut msgs_ui, |ui| {
                 let screen = ui.available_width();
                 for m in &self.chat.messages {
                     let is_user = m.role == chat::Role::User;
@@ -210,22 +222,21 @@ impl EsculpeApp {
                         .inner_margin(egui::Margin::same(10));
                     frame.stroke = egui::Stroke::NONE;
                     let width = (screen * 0.82).max(160.0);
-                    let resp = ui.with_layout(egui::Layout::top_down(align), |ui| {
+                    ui.with_layout(egui::Layout::top_down(align), |ui| {
                         frame.show(ui, |ui| {
                             ui.set_max_width(width);
                             ui.label(egui::RichText::new(&text).size(13.5));
                         });
                         ui.add_space(6.0);
                     });
-                    let _ = resp;
                 }
             });
 
-        // Adjuntos pendientes como chips.
+        // Zona de entrada.
+        let mut input_ui = ui.new_child(egui::UiBuilder::new().max_rect(input_rect));
         if !self.chat.pending_images.is_empty() {
-            ui.add_space(4.0);
             let mut remove: Option<usize> = None;
-            ui.horizontal_wrapped(|ui| {
+            input_ui.horizontal_wrapped(|ui| {
                 for (i, _) in self.chat.pending_images.iter().enumerate() {
                     let frame = egui::Frame::group(ui.style())
                         .fill(egui::Color32::from_rgb(45, 50, 60))
@@ -244,26 +255,17 @@ impl EsculpeApp {
             if let Some(i) = remove {
                 self.chat.pending_images.remove(i);
             }
+            input_ui.add_space(4.0);
         }
-
-        // Zona de entrada: texto + enviar en la misma línea.
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let text_response = ui.text_edit_multiline(&mut self.chat.input);
-            text_response.request_focus();
-            let enter_pressed = text_response.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let send_btn = ui.add_sized(
-                [36.0, 36.0],
-                egui::Button::new(egui::RichText::new("➤").size(16.0).color(accent))
-                    .fill(egui::Color32::TRANSPARENT),
-            );
-            if (send_btn.clicked() || enter_pressed) && !self.chat.busy {
+        let text_response = input_ui.text_edit_multiline(&mut self.chat.input);
+        let enter_pressed = text_response.lost_focus()
+            && input_ui.input(|i| i.key_pressed(egui::Key::Enter));
+        input_ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(egui::RichText::new("➤ enviar").color(accent))).clicked()
+                && !self.chat.busy
+            {
                 chat::send(&mut self.chat, &self.settings);
             }
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
             if ui.small_button("📎 imagen").clicked() {
                 self.attach_image();
             }
@@ -276,6 +278,9 @@ impl EsculpeApp {
                 ui.colored_label(egui::Color32::GRAY, "escribiendo…");
             }
         });
+        if enter_pressed && !self.chat.busy {
+            chat::send(&mut self.chat, &self.settings);
+        }
     }
 
 }
