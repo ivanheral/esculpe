@@ -26,12 +26,21 @@ if (Get-Command wix -ErrorAction SilentlyContinue) {
     wix build (Join-Path $PSScriptRoot "esculpe.v4.wxs") `
         -ext WixToolset.UI.wixext `
         -arch x64 `
-        "-dExePath=$ExePath" `
+        -d "ExePath=$ExePath" `
         -o $outMsi
+    if ($LASTEXITCODE -ne 0) {
+        throw "wix build falló con código $LASTEXITCODE."
+    }
 } elseif ((Get-Command candle -ErrorAction SilentlyContinue) -and (Get-Command light -ErrorAction SilentlyContinue)) {
     $obj = Join-Path $PSScriptRoot "esculpe.wixobj"
     candle (Join-Path $PSScriptRoot "esculpe.wxs") -arch x64 "-dExePath=$ExePath" -o $obj
+    if ($LASTEXITCODE -ne 0) {
+        throw "candle falló con código $LASTEXITCODE."
+    }
     light $obj -ext WixUIExtension -o $outMsi
+    if ($LASTEXITCODE -ne 0) {
+        throw "light falló con código $LASTEXITCODE."
+    }
 } else {
     throw "No se encontró WiX Toolset (ni 'wix' v4+ ni 'candle'/'light' v3) en PATH."
 }
