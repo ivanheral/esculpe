@@ -117,9 +117,19 @@ pub fn send(chat: &mut ChatState, settings: &Settings) {
     chat.pending_images.clear();
     chat.busy = true;
 
+    let mut system = settings.system_prompt.clone();
+    match settings.engine_pref.as_str() {
+        "bob" => system.push_str(
+            "\nEl usuario prefiere el motor BOB: usa bloques ```bob para toda la geometría compleja.",
+        ),
+        "sculta" => system.push_str(
+            "\nEl usuario prefiere el motor SCULTA: usa bloques ```sculta para toda la geometría compleja.",
+        ),
+        _ => {}
+    }
     let api_messages: Vec<serde_json::Value> = std::iter::once(serde_json::json!({
         "role": "system",
-        "content": settings.system_prompt,
+        "content": system,
     }))
     .chain(chat.messages.iter().map(|m| {
         let content: Vec<serde_json::Value> = m

@@ -25,6 +25,8 @@ pub struct Settings {
     pub sculta_path: String,
     /// Ruta del binario bob (vacía = búsqueda automática).
     pub bob_path: String,
+    /// Motor preferido por la IA: "auto" | "bob" | "sculta".
+    pub engine_pref: String,
 }
 
 impl Default for Settings {
@@ -39,6 +41,7 @@ impl Default for Settings {
             export_formats: vec!["glb".into(), "stl".into(), "obj".into()],
             sculta_path: String::new(),
             bob_path: String::new(),
+            engine_pref: "auto".into(),
         }
     }
 }

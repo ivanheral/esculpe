@@ -9,6 +9,14 @@ use esculpe::mesh::Scene;
 use esculpe::settings::Settings;
 
 #[test]
+#[ignore = "descarga de la release (red)"]
+fn update_descarga_instala_motor() {
+    let msg = esculpe::engine::update("bob").expect("update bob");
+    assert!(msg.contains("actualizado"), "{msg}");
+    assert!(esculpe::engine::find_binary("bob", "").is_some());
+}
+
+#[test]
 fn motores_externos_ejecutan_script_y_devuelven_glb() {
     // Bob y Sculta son binarios externos; si no están instalados, la prueba se salta.
     for engine in ["bob", "sculta"] {

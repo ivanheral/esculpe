@@ -34,7 +34,7 @@ impl EsculpeApp {
             chat: ChatState::default(),
             settings,
             show_settings: false,
-            status: "Listo. Pide una primitiva en el chat o arrastra un .glb al visor.".into(),
+            status: String::new(),
         };
         app.apply_theme(cc.egui_ctx.clone());
         app
@@ -141,6 +141,21 @@ impl EsculpeApp {
                 ui.add_space(10.0);
                 ui.colored_label(egui::Color32::GRAY, "Modelado");
                 ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.label("Motor preferido");
+                    egui::ComboBox::from_id_salt("engine_pref")
+                        .selected_text(match self.settings.engine_pref.as_str() {
+                            "bob" => "Bob",
+                            "sculta" => "Sculta",
+                            _ => "Auto",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.settings.engine_pref, "auto".into(), "Auto");
+                            ui.selectable_value(&mut self.settings.engine_pref, "bob".into(), "Bob");
+                            ui.selectable_value(&mut self.settings.engine_pref, "sculta".into(), "Sculta");
+                        });
+                });
+                ui.add_space(4.0);
                 for (label, engine, path_field) in [
                     ("Bob", "bob", &mut self.settings.bob_path),
                     ("Sculta", "sculta", &mut self.settings.sculta_path),
@@ -153,6 +168,12 @@ impl EsculpeApp {
                             if found { egui::Color32::from_rgb(120, 200, 120) } else { egui::Color32::from_rgb(220, 120, 120) },
                             if found { "detectado" } else { "no encontrado" },
                         );
+                        if ui.small_button("⟳ actualizar").clicked() {
+                            match crate::engine::update(engine) {
+                                Ok(msg) => self.status = msg,
+                                Err(e) => self.status = format!("{engine}: {e}"),
+                            }
+                        }
                     });
                     ui.add_sized(
                         [380.0, 0.0],
@@ -356,24 +377,7 @@ impl eframe::App for EsculpeApp {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
 
-        // Barra superior mínima: logo, estado y engranaje.
-        egui::Panel::top("top_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(88, 166, 255),
-                    egui::RichText::new("esculpe").size(15.0).strong(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new("⚙").fill(egui::Color32::TRANSPARENT)).clicked() {
-                        self.show_settings = !self.show_settings;
-                    }
-                    ui.colored_label(egui::Color32::from_rgb(130, 138, 150), &self.status);
-                });
-            });
-        });
-
-        // Drop: imágenes van al chat como adjunto; el resto al visor.
+// Drop: imágenes van al chat como adjunto; el resto al visor.
         let dropped = ui.ctx().input(|i| i.raw.dropped_files.clone());
         if let Some(file) = dropped.first() {
             let ext = file
@@ -411,6 +415,7 @@ impl eframe::App for EsculpeApp {
         }
 
         // Visor 3D cuadrado (altura completa) + chat ocupando todo el resto.
+        let mut gear_clicked = false;
         egui::CentralPanel::default().show(ui, |ui| {
             let area = ui.available_rect_before_wrap();
             let sep = 8.0;
@@ -427,7 +432,72 @@ impl eframe::App for EsculpeApp {
 
             let mut chat_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat_rect));
             self.chat_panel(&mut chat_ui);
+
+            // Borde sutil alrededor del visor.
+            let light = self.settings.theme == "light";
+            let border = if light {
+                egui::Color32::from_gray(208)
+            } else {
+                egui::Color32::from_gray(72)
+            };
+            ui.painter().rect_stroke(
+                viewer_rect.shrink(0.5),
+                egui::CornerRadius::ZERO,
+                egui::Stroke::new(1.0, border),
+                egui::StrokeKind::Middle,
+            );
+
+            // Engranaje fijado arriba a la izquierda del visor.
+            egui::Area::new(egui::Id::new("gear_overlay"))
+                .fixed_pos(viewer_rect.min + egui::vec2(10.0, 10.0))
+                .show(ui.ctx(), |ui| {
+                    let frame = egui::Frame::group(ui.style())
+                        .fill(if light {
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+                        } else {
+                            egui::Color32::from_rgba_unmultiplied(30, 33, 38, 200)
+                        })
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(6, 2));
+                    frame.show(ui, |ui| {
+                        if ui
+                            .add(egui::Button::new(egui::RichText::new("⚙").size(15.0))
+                                .fill(egui::Color32::TRANSPARENT))
+                            .clicked()
+                        {
+                            gear_clicked = true;
+                        }
+                    });
+                });
+
+            // Toast de estado abajo a la izquierda del visor (solo si hay mensaje).
+            if !self.status.is_empty() {
+                let pos = viewer_rect.min
+                    + egui::vec2(12.0, (side - 40.0).max(0.0));
+                egui::Area::new(egui::Id::new("status_toast"))
+                    .fixed_pos(pos)
+                    .show(ui.ctx(), |ui| {
+                        let frame = egui::Frame::group(ui.style())
+                            .fill(if light {
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 190)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(30, 33, 38, 190)
+                            })
+                            .corner_radius(egui::CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(8, 4));
+                        frame.show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(&self.status)
+                                    .size(12.0)
+                                    .color(egui::Color32::GRAY),
+                            );
+                        });
+                    });
+            }
         });
+        if gear_clicked {
+            self.show_settings = !self.show_settings;
+        }
 
         if self.show_settings {
             self.settings_window(ui.ctx());
