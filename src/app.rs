@@ -54,86 +54,113 @@ impl EsculpeApp {
         self.viewer.load_bytes(glb);
     }
 
-    /// Procesa la última respuesta de la IA: aplica acciones y refresca.
+    /// Procesa la última respuesta de la IA: acciones nativas o script sculta.
     fn process_ai_reply(&mut self) {
         let Some(last) = self.chat.messages.last() else { return };
         if last.role != chat::Role::Assistant {
             return;
         }
         let text = last.plain();
-        if let Ok(actions) = generator::parse_actions(&text) {
-            match generator::apply(&mut self.scene, &actions) {
+        let reply = match generator::parse_reply(&text) {
+            Ok(r) => r,
+            Err(_) => return, // conversación normal, sin modelo
+        };
+        match reply {
+            generator::Reply::Actions(actions) => match generator::apply(&mut self.scene, &actions) {
                 Ok(n) => {
                     self.refresh_viewer();
-                    self.status = format!("Escena actualizada: {n} primitiva(s) aplicada(s).");
+                    self.status = format!("Escena actualizada: {n} primitiva(s).");
                 }
                 Err(e) => self.status = format!("Error al aplicar acciones: {e}"),
-            }
+            },
+            generator::Reply::Sculta(script) => match crate::sculta::run_script(&script) {
+                Ok((glb, summary)) => {
+                    self.viewer.load_bytes(glb);
+                    let first = summary.lines().next().unwrap_or("sculta ok").to_string();
+                    self.status = format!("Sculta: {first}");
+                }
+                Err(e) => self.status = format!("Sculta: {e}"),
+            },
         }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
-        egui::Window::new("⚙ Ajustes")
+        let accent = egui::Color32::from_rgb(88, 166, 255);
+        egui::Window::new("Ajustes")
             .open(&mut open)
             .resizable(false)
-            .default_width(440.0)
+            .collapsible(false)
+            .default_width(460.0)
             .show(ctx, |ui| {
-                egui::Grid::new("settings-grid")
-                    .spacing([12.0, 6.0])
+                ui.add_space(4.0);
+                ui.colored_label(egui::Color32::GRAY, "IA local");
+                ui.add_space(2.0);
+                egui::Grid::new("settings-ia")
+                    .spacing([10.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label("Endpoint IA:");
-                        ui.text_edit_singleline(&mut self.settings.endpoint);
+                        ui.label("Endpoint");
+                        ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.endpoint));
                         ui.end_row();
-                        ui.label("Modelo:");
-                        ui.text_edit_singleline(&mut self.settings.model);
+                        ui.label("Modelo");
+                        ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.model));
                         ui.end_row();
-                        ui.label("API key (opcional):");
-                        ui.text_edit_singleline(&mut self.settings.api_key);
+                        ui.label("API key");
+                        ui.add_sized([280.0, 0.0], egui::TextEdit::singleline(&mut self.settings.api_key));
                         ui.end_row();
-                        ui.label("Temperatura:");
-                        ui.add(egui::Slider::new(&mut self.settings.temperature, 0.0..=2.0));
-                        ui.end_row();
-                        ui.label("Tema:");
-                        egui::ComboBox::from_id_salt("theme")
-                            .selected_text(self.settings.theme.clone())
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.settings.theme, "dark".into(), "dark");
-                                ui.selectable_value(&mut self.settings.theme, "light".into(), "light");
-                            });
+                        ui.label("Temperatura");
+                        ui.add(egui::Slider::new(&mut self.settings.temperature, 0.0..=2.0).show_value(true));
                         ui.end_row();
                     });
-                ui.add_space(6.0);
-                ui.label("Formatos de exportación al guardar:");
+
+                ui.add_space(10.0);
+                ui.colored_label(egui::Color32::GRAY, "Modelado");
+                ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    for fmt in ["glb", "stl", "obj"] {
-                        let mut on = self.settings.export_formats.iter().any(|f| f == fmt);
-                        if ui.checkbox(&mut on, fmt).changed() {
-                            self.settings.export_formats.retain(|f| f != fmt);
-                            if on {
-                                self.settings.export_formats.push(fmt.into());
-                            }
-                        }
-                    }
+                    ui.label("Sculta");
+                    let found = crate::sculta::find_binary().is_some();
+                    ui.colored_label(
+                        if found { egui::Color32::from_rgb(120, 200, 120) } else { egui::Color32::from_rgb(220, 120, 120) },
+                        if found { "detectado" } else { "no encontrado" },
+                    );
                 });
+                ui.add_sized(
+                    [380.0, 0.0],
+                    egui::TextEdit::singleline(&mut self.settings.sculta_path).hint_text("ruta del binario sculta (vacío = automático)"),
+                );
                 ui.add_space(6.0);
-                ui.label("Prompt de sistema:");
+                ui.horizontal(|ui| {
+                    ui.label("Tema");
+                    egui::ComboBox::from_id_salt("theme")
+                        .selected_text(self.settings.theme.clone())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.settings.theme, "dark".into(), "dark");
+                            ui.selectable_value(&mut self.settings.theme, "light".into(), "light");
+                        });
+                });
+
+                ui.add_space(10.0);
+                ui.colored_label(egui::Color32::GRAY, "Prompt de sistema");
                 let mut prompt = self.settings.system_prompt.clone();
                 ui.add(egui::TextEdit::multiline(&mut prompt).desired_rows(4));
                 if prompt != self.settings.system_prompt {
                     self.settings.system_prompt = prompt;
                 }
-                ui.add_space(6.0);
-                if ui.button("Guardar ajustes").clicked() {
-                    match self.settings.save() {
-                        Ok(()) => {
-                            self.status = "Ajustes guardados.".into();
-                            self.apply_theme(ctx.clone());
-                            self.show_settings = false;
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(egui::RichText::new("Guardar").color(accent))).clicked() {
+                        match self.settings.save() {
+                            Ok(()) => {
+                                self.status = "Ajustes guardados.".into();
+                                self.apply_theme(ctx.clone());
+                                self.show_settings = false;
+                            }
+                            Err(e) => self.status = format!("Error al guardar ajustes: {e}"),
                         }
-                        Err(e) => self.status = format!("Error al guardar ajustes: {e}"),
                     }
-                }
+                });
+                ui.add_space(2.0);
             });
         self.show_settings = open;
     }
@@ -159,55 +186,96 @@ impl EsculpeApp {
     }
 
     fn chat_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Chat con la IA");
-        ui.separator();
+        let accent = egui::Color32::from_rgb(88, 166, 255);
+        let bubble_user = egui::Color32::from_rgb(38, 62, 92);
+        let bubble_ai = egui::Color32::from_rgb(33, 37, 44);
+
+        // Historial: burbujas redondeadas, usuario a la derecha.
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
+                let screen = ui.available_width();
                 for m in &self.chat.messages {
-                    let prefix = match m.role {
-                        chat::Role::User => "🧑 ",
-                        chat::Role::Assistant => "🤖 ",
-                        chat::Role::System => "⚙ ",
+                    let is_user = m.role == chat::Role::User;
+                    let (bg, align) = if is_user {
+                        (bubble_user, egui::Align::RIGHT)
+                    } else {
+                        (bubble_ai, egui::Align::LEFT)
                     };
-                    ui.label(egui::RichText::new(format!("{prefix}{}", m.plain())));
-                    ui.add_space(4.0);
+                    let text = m.plain();
+                    let mut frame = egui::Frame::group(ui.style())
+                        .fill(bg)
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .inner_margin(egui::Margin::same(10));
+                    frame.stroke = egui::Stroke::NONE;
+                    let width = (screen * 0.82).max(160.0);
+                    let resp = ui.with_layout(egui::Layout::top_down(align), |ui| {
+                        frame.show(ui, |ui| {
+                            ui.set_max_width(width);
+                            ui.label(egui::RichText::new(&text).size(13.5));
+                        });
+                        ui.add_space(6.0);
+                    });
+                    let _ = resp;
                 }
             });
-        ui.separator();
+
+        // Adjuntos pendientes como chips.
         if !self.chat.pending_images.is_empty() {
+            ui.add_space(4.0);
+            let mut remove: Option<usize> = None;
             ui.horizontal_wrapped(|ui| {
-                let mut remove: Option<usize> = None;
                 for (i, _) in self.chat.pending_images.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("imagen {}", i + 1));
-                        if ui.small_button("✕").clicked() {
-                            remove = Some(i);
-                        }
+                    let frame = egui::Frame::group(ui.style())
+                        .fill(egui::Color32::from_rgb(45, 50, 60))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(8, 4));
+                    frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("imagen {}", i + 1)).size(12.0));
+                            if ui.small_button("✕").clicked() {
+                                remove = Some(i);
+                            }
+                        });
                     });
                 }
-                if let Some(i) = remove {
-                    self.chat.pending_images.remove(i);
-                }
             });
+            if let Some(i) = remove {
+                self.chat.pending_images.remove(i);
+            }
         }
-        let text_response = ui.text_edit_multiline(&mut self.chat.input);
-        let enter_pressed = text_response.lost_focus()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let send = ui.button(if self.chat.busy { "Enviando…" } else { "Enviar" }).clicked();
+
+        // Zona de entrada: texto + enviar en la misma línea.
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("📎 Adjuntar imagen").clicked() {
+            let text_response = ui.text_edit_multiline(&mut self.chat.input);
+            text_response.request_focus();
+            let enter_pressed = text_response.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let send_btn = ui.add_sized(
+                [36.0, 36.0],
+                egui::Button::new(egui::RichText::new("➤").size(16.0).color(accent))
+                    .fill(egui::Color32::TRANSPARENT),
+            );
+            if (send_btn.clicked() || enter_pressed) && !self.chat.busy {
+                chat::send(&mut self.chat, &self.settings);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            if ui.small_button("📎 imagen").clicked() {
                 self.attach_image();
             }
-            if ui.button("🗑 Limpiar escena").clicked() {
+            if ui.small_button("🗑 escena").clicked() {
                 self.scene.clear();
                 self.refresh_viewer();
                 self.status = "Escena vaciada.".into();
             }
+            if self.chat.busy {
+                ui.colored_label(egui::Color32::GRAY, "escribiendo…");
+            }
         });
-        if (send || enter_pressed) && !self.chat.busy {
-            chat::send(&mut self.chat, &self.settings);
-        }
     }
 
 }
@@ -228,15 +296,19 @@ impl eframe::App for EsculpeApp {
             self.process_ai_reply();
         }
 
-        // Barra superior con engranaje.
+        // Barra superior mínima: logo, estado y engranaje.
         egui::Panel::top("top_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("esculpe");
+                ui.add_space(8.0);
+                ui.colored_label(
+                    egui::Color32::from_rgb(88, 166, 255),
+                    egui::RichText::new("esculpe").size(15.0).strong(),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⚙").clicked() {
+                    if ui.add(egui::Button::new("⚙").fill(egui::Color32::TRANSPARENT)).clicked() {
                         self.show_settings = !self.show_settings;
                     }
-                    ui.label(&self.status);
+                    ui.colored_label(egui::Color32::from_rgb(130, 138, 150), &self.status);
                 });
             });
         });

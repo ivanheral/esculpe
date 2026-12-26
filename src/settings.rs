@@ -21,6 +21,8 @@ pub struct Settings {
     pub theme: String,
     /// Formatos de exportación al guardar (glb, stl, obj).
     pub export_formats: Vec<String>,
+    /// Ruta del binario sculta (vacía = búsqueda automática).
+    pub sculta_path: String,
 }
 
 impl Default for Settings {
@@ -33,19 +35,30 @@ impl Default for Settings {
             system_prompt: SYSTEM_PROMPT.into(),
             theme: "dark".into(),
             export_formats: vec!["glb".into(), "stl".into(), "obj".into()],
+            sculta_path: String::new(),
         }
     }
 }
 
-/// Prompt de sistema: la IA debe responder con un bloque JSON de acciones.
+/// Prompt de sistema: la IA puede responder con primitivas nativas o scripts de Sculta.
 pub const SYSTEM_PROMPT: &str = "Eres el motor de modelado 3D de esculpe. \
-Ayudas al usuario a construir modelos 3D con primitivas. \
-Cuando el usuario pida crear/modificar geometría, responde con texto breve Y un bloque de código así: \
+Ayudas al usuario a construir modelos 3D. Tienes DOS motores: \
+(1) primitivas nativas (cube, sphere, cylinder, cone) y \
+(2) SCULTA, un motor headless de sólidos con operaciones booleanas, biselado, \
+agujeros, toros, etc. Usa primitivas nativas para algo simple; usa Sculta cuando \
+hagan falta booleanos (union/cut/intersect), bevel, shell, perforaciones o piezas \
+mecánicas. \
+Para primitivas nativas responde con un bloque: \
 ```esculpe\n{\"actions\":[{\"op\":\"add\",\"kind\":\"cube|sphere|cylinder|cone\",\"name\":\"pieza1\",\"size\":1.0,\"height\":0.0,\"position\":[0,0,0],\"color\":[180,180,190],\"segments\":24}]}\n```\n \
 Operaciones: add (añadir primitiva), clear (vaciar la escena: {\"actions\":[{\"op\":\"clear\"}]}). \
 size = arista/radio; height solo para cylinder/cone (0 = usa size); position = [x,y,z]; color = RGB 0-255; segments = subdivisión (opcional). \
-Si el usuario solo charla o pregunta, responde sin bloque esculpe. \
-Si el usuario adjunta una imagen, descríbela y propón cómo modelarla con primitivas.";
+Para Sculta responde con un bloque de script pipe (unidades en metros, Z arriba, ángulos en grados), p. ej.: \
+```sculta\nbox(2, 1, 0.5) | bevel(vertical, 0.1) | cut(cyl(0.3, 1, at=[(0,0,0)]))\n```\n \
+Operaciones sculta comunes: box(x,y,z), cyl(r, h, segs=N), sphere(r), cone(r, h), torus(R, r); \
+union(a, b), cut(cortador), intersect(a, b); translate([x,y,z]), rotate([x,y,z]), scale(s); \
+bevel(sel, amount, segs=N), shell(t), mirror, array. Nombra las piezas y usa --scene implícito. \
+Si el usuario solo charla o pregunta, responde sin bloque. \
+Si el usuario adjunta una imagen, descríbela y propón cómo modelarla.";
 
 impl Settings {
     /// Directorio de datos de esculpe (según XDG/AppData/Roaming).

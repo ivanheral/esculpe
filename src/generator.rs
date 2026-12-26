@@ -43,6 +43,32 @@ fn default_segments() -> u32 {
     24
 }
 
+/// Respuesta de la IA: acciones nativas o script de Sculta.
+#[derive(Debug)]
+pub enum Reply {
+    Actions(Vec<Action>),
+    Sculta(String),
+}
+
+/// Extrae un bloque ```esculta ...``` (script pipe completo).
+pub fn extract_sculta(text: &str) -> Option<&str> {
+    let start = text.find("```sculta")?;
+    let after = &text[start + "```sculta".len()..];
+    let end = after.find("```")?;
+    Some(after[..end].trim())
+}
+
+/// Parsea la respuesta de la IA: script sculta si lo hay, si no acciones esculpe.
+pub fn parse_reply(text: &str) -> Result<Reply, String> {
+    if let Some(script) = extract_sculta(text) {
+        if script.is_empty() {
+            return Err("bloque sculta vacío".into());
+        }
+        return Ok(Reply::Sculta(script.to_string()));
+    }
+    Ok(Reply::Actions(parse_actions(text)?))
+}
+
 /// Extrae el JSON del bloque ```esculpe ...``` (o un JSON suelto con "actions").
 pub fn extract_block(text: &str) -> Option<&str> {
     let mut rest = text;
@@ -149,6 +175,21 @@ mod tests {
     #[test]
     fn invalid_json_is_error() {
         assert!(parse_actions("```esculpe\n{no json}\n```").is_err());
+    }
+
+    #[test]
+    fn sculta_block_detected() {
+        let text = "Aquí va:\n```sculta\nbox(2,2,2) | bevel(vertical, 0.2)\n```\nlisto";
+        match parse_reply(text).unwrap() {
+            Reply::Sculta(script) => assert!(script.contains("bevel")),
+            other => panic!("se esperaba Sculta, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn esculpe_block_still_actions() {
+        let text = "```esculpe\n{\"actions\":[{\"op\":\"add\",\"kind\":\"cube\"}]}\n```";
+        assert!(matches!(parse_reply(text).unwrap(), Reply::Actions(_)));
     }
 
     #[test]

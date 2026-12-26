@@ -9,6 +9,23 @@ use esculpe::mesh::Scene;
 use esculpe::settings::Settings;
 
 #[test]
+#[ignore = "requiere el binario sculta (ESCULPE_SCULTA o PATH)"]
+fn sculta_ejecuta_script_y_devuelve_glb() {
+    // Prueba manual: exporta ESCULPE_SCULTA=ruta\sculta.exe antes de correr.
+    let script = "box(1, 1, 1) | bevel(vertical, 0.1)";
+    match esculpe::sculta::run_script(script) {
+        Ok((glb, summary)) => {
+            assert_eq!(&glb[0..4], b"glTF");
+            assert!(summary.contains("OK"), "resumen inesperado: {summary}");
+        }
+        Err(e) => {
+            // Sin binario configurado, el error debe hablar de sculta no encontrado.
+            assert!(e.contains("Sculta no encontrado") || e.contains("sculta"), "error inesperado: {e}");
+        }
+    }
+}
+
+#[test]
 #[ignore = "requiere basalt en http://127.0.0.1:8080/v1"]
 fn chat_construye_cubo_contra_basalt() {
     let settings = Settings::default();

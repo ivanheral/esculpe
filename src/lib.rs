@@ -10,6 +10,7 @@ pub mod chat;
 pub mod exporter;
 pub mod generator;
 pub mod mesh;
+pub mod sculta;
 pub mod settings;
 
 pub use app::EsculpeApp;
