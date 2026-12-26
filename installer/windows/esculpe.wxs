@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WiX v3/v4: instalador MSI de esculpe con desinstalador y opción de carpeta. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define UpgradeCode = "*"?>
+  <Product Id="*" Name="esculpe" Language="1033" Version="0.1.0"
+           Manufacturer="ivanheral" UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="Ya existe una versión más reciente de esculpe." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Opción de carpeta de instalación -->
+    <Property Id="TARGETDIR" Secure="yes" />
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+    </UI>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLFOLDER" Name="esculpe" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="esculpe" />
+      </Directory>
+    </Directory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="*">
+        <File Id="EsculpeExe" Source="!(wix.ExePath)" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        <RegistryValue Root="HKMU" Key…ype="***" Value="0.1.0" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="Shortcut" Guid="*">
+        <Shortcut Id="StartMenuShortcut" Name="esculpe"
+                  Target="[#EsculpeExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveShortcutFolder" On="uninstall" />
+        <RegistryValue Root="HKMU" Key…cut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Product" Title="esculpe" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+    </Feature>
+  </Product>
+</Wix>

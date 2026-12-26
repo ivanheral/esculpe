@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=esculpe
+Comment=Modelador 3D con chat de IA local
+Exec=/opt/esculpe/bin/esculpe
+Icon=esculpe
+Terminal=false
+Categories=Graphics;3DGraphics;
