@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag de release existente o a crear (ej. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compilar binario release
+        run: cargo build --release --locked
+      - name: Preparar binario portable y ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
+          Copy-Item target\release\esculpe.exe dist\esculpe-windows-x86_64.exe
+          Copy-Item target\release\esculpe.exe stage\esculpe.exe
+          Copy-Item README.md, LICENSE stage\
+          Copy-Item third_party\egui_model_viewer\LICENSE-MIT stage\LICENSE-MIT-egui_model_viewer
+          Copy-Item third_party\egui_model_viewer\LICENSE-APACHE stage\LICENSE-APACHE-egui_model_viewer
+          Compress-Archive -Path stage\* -DestinationPath dist\esculpe-windows-x86_64.zip -Force
+      - name: Instalar WiX Toolset v5
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Generar instalador MSI
+        shell: pwsh
+        run: |
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          pwsh -ExecutionPolicy Bypass -File installer\windows\build.ps1 -ExePath target\release\esculpe.exe
+          $ver = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}".TrimStart('v') } else { "${{ github.ref_name }}".TrimStart('v') }
+          Move-Item -Force esculpe-0.1.0.msi "dist\esculpe-$ver-windows-x86_64.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist\*
+
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Dependencias de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev pkg-config
+      - name: Compilar binario release
+        run: cargo build --release --locked
+      - name: Empaquetar tar.gz
+        run: |
+          mkdir -p dist stage/installer/linux
+          cp target/release/esculpe stage/esculpe
+          chmod 755 stage/esculpe
+          cp -r installer/linux/* stage/installer/linux/
+          cp README.md LICENSE stage/
+          cp third_party/egui_model_viewer/LICENSE-MIT stage/LICENSE-MIT-egui_model_viewer
+          cp third_party/egui_model_viewer/LICENSE-APACHE stage/LICENSE-APACHE-egui_model_viewer
+          tar -czf dist/esculpe-linux-x86_64.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+
+  macos:
+    name: macOS ARM64
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compilar binario release
+        run: cargo build --release --locked
+      - name: Empaquetar .app y DMG
+        run: |
+          mkdir -p dist stage
+          bash installer/macos/bundle.sh
+          bash installer/macos/build-dmg.sh
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mv esculpe-0.1.0.dmg "dist/esculpe-${VER}-macos-arm64.dmg"
+          cp -R esculpe.app stage/
+          cp README.md LICENSE stage/
+          cp third_party/egui_model_viewer/LICENSE-MIT stage/LICENSE-MIT-egui_model_viewer
+          cp third_party/egui_model_viewer/LICENSE-APACHE stage/LICENSE-APACHE-egui_model_viewer
+          tar -czf dist/esculpe-macos-arm64.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+
+  publish:
+    name: Publicar GitHub Release
+    needs: [windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generar checksums SHA-256
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Crear o actualizar release en GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "esculpe $TAG" \
+              --generate-notes
+          fi
