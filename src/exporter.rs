@@ -2,13 +2,41 @@
 
 use crate::mesh::Scene;
 
+/// Convierte un canal sRGB `[0, 1]` a espacio lineal (especificación glTF 2.0).
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 fn color_factor(color: [u8; 3]) -> [f32; 4] {
     [
-        color[0] as f32 / 255.0,
-        color[1] as f32 / 255.0,
-        color[2] as f32 / 255.0,
+        srgb_to_linear(color[0] as f32 / 255.0),
+        srgb_to_linear(color[1] as f32 / 255.0),
+        srgb_to_linear(color[2] as f32 / 255.0),
         1.0,
     ]
+}
+
+fn sanitize_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = clean.trim_matches('_');
+    if trimmed.is_empty() {
+        "pieza".into()
+    } else {
+        trimmed.into()
+    }
 }
 
 /// Exporta la escena a un GLB autocontenido (una malla por primitiva).
@@ -109,17 +137,24 @@ pub fn to_glb(scene: &Scene) -> Vec<u8> {
         nodes.push(serde_json::json!({ "mesh": meshes.len() - 1, "name": mesh.name }));
     }
 
-    let gltf = serde_json::json!({
-        "asset": { "version": "2.0", "generator": "esculpe" },
-        "scene": 0,
-        "scenes": [{ "nodes": (0..nodes.len()).collect::<Vec<_>>() }],
-        "nodes": nodes,
-        "meshes": meshes,
-        "materials": materials,
-        "accessors": accessors,
-        "bufferViews": buffer_views,
-        "buffers": [{ "byteLength": bin.len() }],
-    });
+    // glTF 2.0 prohíbe buffers con byteLength == 0.
+    let gltf = if nodes.is_empty() {
+        serde_json::json!({
+            "asset": { "version": "2.0", "generator": "esculpe" },
+        })
+    } else {
+        serde_json::json!({
+            "asset": { "version": "2.0", "generator": "esculpe" },
+            "scene": 0,
+            "scenes": [{ "nodes": (0..nodes.len()).collect::<Vec<_>>() }],
+            "nodes": nodes,
+            "meshes": meshes,
+            "materials": materials,
+            "accessors": accessors,
+            "bufferViews": buffer_views,
+            "buffers": [{ "byteLength": bin.len() }],
+        })
+    };
 
     let mut json_str = serde_json::to_string(&gltf).expect("glTF JSON válido");
     while !json_str.len().is_multiple_of(4) {
@@ -127,7 +162,8 @@ pub fn to_glb(scene: &Scene) -> Vec<u8> {
     }
     let json_bytes = json_str.as_bytes();
 
-    let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    let bin_chunk_len = if bin.is_empty() { 0 } else { 8 + bin.len() };
+    let total = 12 + 8 + json_bytes.len() + bin_chunk_len;
     let mut glb = Vec::with_capacity(total);
     glb.extend_from_slice(b"glTF"); // magic
     glb.extend_from_slice(&2u32.to_le_bytes()); // version
@@ -136,10 +172,12 @@ pub fn to_glb(scene: &Scene) -> Vec<u8> {
     glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
     glb.extend_from_slice(&0x4E4F534Au32.to_le_bytes()); // JSON
     glb.extend_from_slice(json_bytes);
-    // Chunk BIN.
-    glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    glb.extend_from_slice(&0x004E4942u32.to_le_bytes()); // BIN
-    glb.extend_from_slice(&bin);
+    // Chunk BIN solo si hay geometría.
+    if !bin.is_empty() {
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&0x004E4942u32.to_le_bytes()); // BIN
+        glb.extend_from_slice(&bin);
+    }
     glb
 }
 
@@ -161,8 +199,9 @@ pub fn to_stl(scene: &Scene) -> Vec<u8> {
         }))
         .collect();
     let mut out = Vec::new();
-    out.extend_from_slice(format!("esculpe STL ({} triángulos)\0", tris.len()).as_bytes());
-    // Rellenar cabecera de 80 bytes.
+    let header = format!("esculpe STL ({} triángulos)", tris.len());
+    out.extend_from_slice(&header.as_bytes()[..header.len().min(79)]);
+    // Rellenar cabecera a exactamente 80 bytes.
     while out.len() < 80 {
         out.push(0);
     }
@@ -200,12 +239,29 @@ fn face_normal(a: Vertex3, b: Vertex3, c: Vertex3) -> [f32; 3] {
     }
 }
 
-/// Exporta la escena a OBJ (texto), con grupos por primitiva.
-pub fn to_obj(scene: &Scene) -> String {
+/// Exporta los materiales de la escena a un fichero MTL complementario del OBJ.
+pub fn to_mtl(scene: &Scene) -> String {
+    let mut out = String::from("# esculpe MTL\n");
+    for (idx, mesh) in scene.meshes.iter().enumerate() {
+        let mat_name = format!("{}_{}", sanitize_name(&mesh.name), idx);
+        let c = color_factor(mesh.color);
+        out.push_str(&format!("newmtl {mat_name}\n"));
+        out.push_str(&format!("Kd {:.6} {:.6} {:.6}\n", c[0], c[1], c[2]));
+        out.push_str("d 1.0\n\n");
+    }
+    out
+}
+
+/// Exporta la escena a OBJ (texto), con grupos y materiales opcionalmente enlazados a `mtl_file`.
+pub fn to_obj_with_mtl(scene: &Scene, mtl_file: Option<&str>) -> String {
     let mut out = String::from("# esculpe OBJ\n");
+    if let Some(mtl) = mtl_file {
+        out.push_str(&format!("mtllib {mtl}\n"));
+    }
     let mut v_offset = 1usize;
-    for mesh in &scene.meshes {
-        out.push_str(&format!("g {}\n", mesh.name));
+    for (idx, mesh) in scene.meshes.iter().enumerate() {
+        let safe = sanitize_name(&mesh.name);
+        out.push_str(&format!("g {safe}\n"));
         for v in &mesh.vertices {
             out.push_str(&format!("v {:.6} {:.6} {:.6}\n", v.pos[0], v.pos[1], v.pos[2]));
         }
@@ -216,7 +272,9 @@ pub fn to_obj(scene: &Scene) -> String {
             ));
         }
         let c = mesh.color;
-        out.push_str(&format!("usemtl {}\n", mesh.name));
+        if mtl_file.is_some() {
+            out.push_str(&format!("usemtl {safe}_{idx}\n"));
+        }
         out.push_str(&format!("# color: {},{},{}\n", c[0], c[1], c[2]));
         for t in mesh.indices.chunks(3) {
             if t.len() == 3 {
@@ -227,6 +285,169 @@ pub fn to_obj(scene: &Scene) -> String {
         v_offset += mesh.vertices.len();
     }
     out
+}
+
+/// Exporta la escena a OBJ (texto), con grupos por primitiva.
+pub fn to_obj(scene: &Scene) -> String {
+    to_obj_with_mtl(scene, None)
+}
+
+const MAX_STL_TRIANGLES: usize = 5_000_000;
+
+fn compute_or_normalize_normal(raw: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let cr = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    let clen = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
+    if clen > 1e-12 && clen.is_finite() {
+        return [cr[0] / clen, cr[1] / clen, cr[2] / clen];
+    }
+    let rlen = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    if rlen > 1e-9 && rlen.is_finite() {
+        [raw[0] / rlen, raw[1] / rlen, raw[2] / rlen]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+fn rotate_z_up_to_y_up(v: [f32; 3]) -> [f32; 3] {
+    // Rotación propia de -90° sobre X: det = +1, preserva winding CCW.
+    [v[0], v[2], -v[1]]
+}
+
+fn read_f32_le(slice: &[u8]) -> f32 {
+    f32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]])
+}
+
+fn parse_stl_binary(bytes: &[u8], tri_count: usize, z_up_to_y_up: bool) -> Result<crate::mesh::Mesh, String> {
+    if tri_count > MAX_STL_TRIANGLES {
+        return Err(format!("STL demasiado grande ({tri_count} triángulos)"));
+    }
+    let mut vertices = Vec::with_capacity(tri_count * 3);
+    let mut indices = Vec::with_capacity(tri_count * 3);
+    for i in 0..tri_count {
+        let base = 84 + i * 50;
+        let raw_n = [
+            read_f32_le(&bytes[base..base + 4]),
+            read_f32_le(&bytes[base + 4..base + 8]),
+            read_f32_le(&bytes[base + 8..base + 12]),
+        ];
+        let mut pts = [[0.0_f32; 3]; 3];
+        for (k, pt) in pts.iter_mut().enumerate() {
+            let off = base + 12 + k * 12;
+            let p = [
+                read_f32_le(&bytes[off..off + 4]),
+                read_f32_le(&bytes[off + 4..off + 8]),
+                read_f32_le(&bytes[off + 8..off + 12]),
+            ];
+            if !p.iter().all(|c| c.is_finite()) {
+                return Err("STL contiene vértices no finitos".into());
+            }
+            *pt = if z_up_to_y_up { rotate_z_up_to_y_up(p) } else { p };
+        }
+        let n_in = if z_up_to_y_up { rotate_z_up_to_y_up(raw_n) } else { raw_n };
+        let normal = compute_or_normalize_normal(n_in, pts[0], pts[1], pts[2]);
+        let start = vertices.len() as u32;
+        for pos in pts {
+            vertices.push(Vertex3 { pos, normal });
+        }
+        indices.extend_from_slice(&[start, start + 1, start + 2]);
+    }
+    Ok(crate::mesh::Mesh {
+        name: "modelo".into(),
+        vertices,
+        indices,
+        color: [190, 195, 205],
+    })
+}
+
+fn parse_stl_ascii(text: &str, z_up_to_y_up: bool) -> Result<crate::mesh::Mesh, String> {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut current_normal = [0.0_f32, 0.0, 0.0];
+    let mut tri_pts: Vec<[f32; 3]> = Vec::with_capacity(3);
+
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(keyword) = parts.next() else { continue };
+        if keyword.eq_ignore_ascii_case("facet") {
+            if parts.next().is_some_and(|w| w.eq_ignore_ascii_case("normal")) {
+                let x = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                let y = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                let z = parts.next().and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
+                current_normal = if z_up_to_y_up {
+                    rotate_z_up_to_y_up([x, y, z])
+                } else {
+                    [x, y, z]
+                };
+            }
+            tri_pts.clear();
+        } else if keyword.eq_ignore_ascii_case("vertex") {
+            let x = parts.next().and_then(|s| s.parse::<f32>().ok()).ok_or("vértice STL inválido")?;
+            let y = parts.next().and_then(|s| s.parse::<f32>().ok()).ok_or("vértice STL inválido")?;
+            let z = parts.next().and_then(|s| s.parse::<f32>().ok()).ok_or("vértice STL inválido")?;
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return Err("STL ASCII contiene vértices no finitos".into());
+            }
+            let p = if z_up_to_y_up {
+                rotate_z_up_to_y_up([x, y, z])
+            } else {
+                [x, y, z]
+            };
+            tri_pts.push(p);
+            if tri_pts.len() == 3 {
+                if indices.len() / 3 >= MAX_STL_TRIANGLES {
+                    return Err("STL ASCII excede el límite de triángulos".into());
+                }
+                let normal = compute_or_normalize_normal(current_normal, tri_pts[0], tri_pts[1], tri_pts[2]);
+                let start = vertices.len() as u32;
+                for pos in tri_pts.drain(..) {
+                    vertices.push(Vertex3 { pos, normal });
+                }
+                indices.extend_from_slice(&[start, start + 1, start + 2]);
+            }
+        }
+    }
+
+    if indices.is_empty() {
+        return Err("STL vacío o sin triángulos válidos".into());
+    }
+    Ok(crate::mesh::Mesh {
+        name: "modelo".into(),
+        vertices,
+        indices,
+        color: [190, 195, 205],
+    })
+}
+
+/// Parsea un archivo STL (binario o ASCII) a una `Scene`.
+/// Si `z_up_to_y_up` es true, rota -90° sobre X para mostrar modelos CAD Z-up en visores Y-up.
+pub fn parse_stl_bytes(bytes: &[u8], z_up_to_y_up: bool) -> Result<Scene, String> {
+    if bytes.len() >= 84 {
+        let count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+        if count > 0 && count.checked_mul(50).and_then(|n| n.checked_add(84)) == Some(bytes.len()) {
+            let mesh = parse_stl_binary(bytes, count, z_up_to_y_up)?;
+            let mut scene = Scene::default();
+            scene.add(mesh);
+            return Ok(scene);
+        }
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "STL inválido (no binario ni UTF-8)")?;
+    let mesh = parse_stl_ascii(text, z_up_to_y_up)?;
+    let mut scene = Scene::default();
+    scene.add(mesh);
+    Ok(scene)
+}
+
+/// Convierte un STL (binario o ASCII) directamente a GLB para cargarlo en el visor.
+pub fn stl_to_glb(bytes: &[u8], z_up_to_y_up: bool) -> Result<(Vec<u8>, usize), String> {
+    let scene = parse_stl_bytes(bytes, z_up_to_y_up)?;
+    let tri_count = scene.meshes.iter().map(|m| m.indices.len() / 3).sum();
+    Ok((to_glb(&scene), tri_count))
 }
 
 #[cfg(test)]
@@ -279,5 +500,75 @@ mod tests {
         assert!(obj.contains("g cubo"));
         assert!(obj.contains("g esfera"));
         assert!(obj.lines().filter(|l| l.starts_with('f')).count() > 0);
+        // Sin mtl_file no debe emitir referencias rotas a usemtl.
+        assert!(!obj.contains("usemtl "));
+    }
+
+    #[test]
+    fn obj_with_mtl_and_sanitized_names() {
+        let mut scene = Scene::default();
+        scene.add(crate::mesh::build_primitive(&PrimitiveSpec {
+            kind: PrimitiveKind::Cube,
+            name: "pieza principal 1".into(),
+            color: [128, 64, 255],
+            ..Default::default()
+        }));
+        let obj = to_obj_with_mtl(&scene, Some("modelo.mtl"));
+        let mtl = to_mtl(&scene);
+        assert!(obj.contains("mtllib modelo.mtl"));
+        assert!(obj.contains("g pieza_principal_1"));
+        assert!(obj.contains("usemtl pieza_principal_1_0"));
+        assert!(mtl.contains("newmtl pieza_principal_1_0"));
+    }
+
+    #[test]
+    fn empty_glb_has_no_zero_byte_buffer() {
+        let glb = to_glb(&Scene::default());
+        assert_eq!(&glb[0..4], b"glTF");
+        let total = u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize;
+        assert_eq!(total, glb.len());
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+        assert!(json.get("buffers").is_none());
+    }
+
+    #[test]
+    fn srgb_to_linear_matches_gltf_spec() {
+        assert!((srgb_to_linear(0.0) - 0.0).abs() < 1e-6);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        // 0.5 sRGB ≈ 0.2140 lineal.
+        assert!((srgb_to_linear(0.5) - 0.21404114).abs() < 1e-4);
+        assert!(color_factor([128, 128, 128])[0] < 0.25);
+    }
+
+    #[test]
+    fn stl_binary_roundtrip_to_glb() {
+        let orig = sample_scene();
+        let stl = to_stl(&orig);
+        let (glb, tris) = stl_to_glb(&stl, true).unwrap();
+        assert!(tris > 0);
+        assert_eq!(&glb[0..4], b"glTF");
+        let parsed = egui_model_viewer::loader::load_glb_bytes(glb).unwrap();
+        assert!(!parsed.primitives.is_empty());
+    }
+
+    #[test]
+    fn stl_ascii_parses_to_glb() {
+        let ascii = "\
+solid tri
+  facet normal 0 0 1
+    outer loop
+      vertex 0 0 0
+      vertex 1 0 0
+      vertex 0 1 0
+    endloop
+  endfacet
+endsolid tri
+";
+        let (glb, tris) = stl_to_glb(ascii.as_bytes(), true).unwrap();
+        assert_eq!(tris, 1);
+        assert_eq!(&glb[0..4], b"glTF");
+        let parsed = egui_model_viewer::loader::load_glb_bytes(glb).unwrap();
+        assert_eq!(parsed.triangle_count(), 1);
     }
 }

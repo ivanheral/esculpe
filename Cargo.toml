@@ -2,7 +2,7 @@
 name = "esculpe"
 version = "0.1.0"
 edition = "2021"
-description = "Modelador 3D con chat de IA local: visor GLB, chat OpenAI-compatible y catálogo de modelos"
+description = "Modelador 3D con chat de IA local: visor GLB, chat OpenAI-compatible y motores externos"
 license = "MIT"
 repository = "https://github.com/ivanheral/esculpe"
 
