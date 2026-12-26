@@ -14,8 +14,10 @@ fn chat_construye_cubo_contra_basalt() {
     let settings = Settings::default();
     assert_eq!(settings.endpoint, "http://127.0.0.1:8080/v1");
 
-    let mut chat = ChatState::default();
-    chat.input = "Haz un cubo rojo de tamaño 2 en el origen.".into();
+    let mut chat = ChatState {
+        input: "Haz un cubo rojo de tamaño 2 en el origen.".into(),
+        ..Default::default()
+    };
     chat::send(&mut chat, &settings);
 
     // Espera a que el hilo de fondo termine (hasta 180 s).

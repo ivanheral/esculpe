@@ -295,6 +295,16 @@ impl EsculpeApp {
 
 impl eframe::App for EsculpeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Forzar ventana 16:9: si el usuario estira, corregir la altura.
+        if let Some(rect) = ui.ctx().input(|i| i.viewport().inner_rect) {
+            let size = rect.size();
+            let target_h = size.x * 9.0 / 16.0;
+            if (size.y - target_h).abs() > size.y * 0.01 {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(size.x, target_h)));
+            }
+        }
+
         if chat::poll_pending(&mut self.chat) {
             self.process_ai_reply();
         }
@@ -327,27 +337,34 @@ impl eframe::App for EsculpeApp {
             }
         }
 
-        // Visor 1:1 al centro; chat + catálogo en panel derecho.
-        egui::Panel::right("right_panel")
-            .default_size(400.0)
-            .show(ui, |ui| {
-                let rect = ui.available_rect_before_wrap();
-                let chat_h = (rect.height() * 0.62).max(120.0);
-                let chat_rect =
-                    egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), chat_h));
-                let cat_rect = egui::Rect::from_min_size(
-                    egui::pos2(rect.min.x, chat_rect.max.y + 4.0),
-                    egui::vec2(rect.width(), rect.max.y - chat_rect.max.y - 4.0),
-                );
-                let mut chat_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat_rect));
-                self.chat_panel(&mut chat_ui);
-                let mut cat_ui = ui.new_child(egui::UiBuilder::new().max_rect(cat_rect));
-                self.catalog_panel(&mut cat_ui);
-            });
+        // Visor 3D cuadrado (altura completa) + chat ocupando todo el resto.
         egui::CentralPanel::default().show(ui, |ui| {
-            let side = ui.available_size().min_elem().max(64.0);
+            let area = ui.available_rect_before_wrap();
+            let sep = 8.0;
+            let side = area.height();
+            let viewer_rect = egui::Rect::from_min_size(area.min, egui::vec2(side, side));
+            let rest_rect = egui::Rect::from_min_size(
+                egui::pos2(area.min.x + side + sep, area.min.y),
+                egui::vec2((area.max.x - area.min.x - side - sep).max(80.0), area.height()),
+            );
+
             self.viewer.set_size(Some(egui::vec2(side, side)));
-            self.viewer.show(ui);
+            let mut viewer_ui = ui.new_child(egui::UiBuilder::new().max_rect(viewer_rect));
+            self.viewer.show(&mut viewer_ui);
+
+            let chat_h = (rest_rect.height() * 0.62).max(120.0);
+            let chat_rect = egui::Rect::from_min_size(
+                rest_rect.min,
+                egui::vec2(rest_rect.width(), chat_h),
+            );
+            let cat_rect = egui::Rect::from_min_size(
+                egui::pos2(rest_rect.min.x, chat_rect.max.y + 4.0),
+                egui::vec2(rest_rect.width(), rest_rect.max.y - chat_rect.max.y - 4.0),
+            );
+            let mut chat_ui = ui.new_child(egui::UiBuilder::new().max_rect(chat_rect));
+            self.chat_panel(&mut chat_ui);
+            let mut cat_ui = ui.new_child(egui::UiBuilder::new().max_rect(cat_rect));
+            self.catalog_panel(&mut cat_ui);
         });
 
         if self.show_settings {
